@@ -29,6 +29,9 @@ jobs:
       - name: Tests
         run: |
           if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a python test_app.py; else python test_app.py; fi
+      - name: Web app tests
+        if: runner.os == 'Linux'
+        run: node docs/sync.test.mjs
       - name: Build
         run: |
           python -c "import app; i = app.tray_image(); i.save('icon.ico', sizes=[(16, 16), (32, 32), (48, 48), (64, 64)]); i.resize((512, 512)).save('icon.png')"

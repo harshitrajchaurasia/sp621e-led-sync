@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SP621E LED Sync: control your LED strip from the browser</title>
+<meta name="description" content="Free web controller for SP621E Bluetooth LED strips (Beaming Lights SmartSync monitor backlight): screen sync, music sync, 142 effects. Runs in Chrome or Edge, nothing to install.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --led: rgb(90, 90, 90);
+    --wall: #1d2024;      /* the wall behind the monitor */
+    --bezel: #2a2e34;     /* panels */
+    --edge: #3a3f47;      /* panel borders */
+    --ink: #ecebe6;
+    --dim: #a3a8b0;
+    --warn: #f2b84b;
+    font-family: "Archivo", system-ui, sans-serif;
+    color: var(--ink);
+    background: var(--wall);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; line-height: 1.5; overflow-x: clip; }
+  .row > * { min-width: 0; }
+  main { max-width: 720px; margin: 0 auto; padding: 32px 20px 64px; }
+
+  /* the memorable bit: a monitor whose backlight is the live strip colour */
+  .stage { padding: 56px 0 40px; display: grid; place-items: center; }
+  .monitor {
+    width: min(100%, 520px); aspect-ratio: 16 / 9; border-radius: 10px;
+    background: linear-gradient(160deg, #15171a, #0c0d0f);
+    border: 10px solid #0e0f11;
+    box-shadow: 0 0 60px 12px var(--led), 0 0 160px 50px color-mix(in srgb, var(--led) 45%, transparent);
+    transition: box-shadow 60ms linear;
+    display: grid; place-items: end start; padding: 18px 22px;
+  }
+  .monitor h1 {
+    margin: 0; font-stretch: 125%; font-weight: 800; font-size: clamp(1.5rem, 5vw, 2.4rem);
+    line-height: 1.05; letter-spacing: -0.01em;
+  }
+  .monitor p { margin: 6px 0 0; color: var(--dim); font-size: 0.95rem; max-width: 34ch; }
+  @media (prefers-reduced-motion: reduce) { .monitor { transition: none; } }
+
+  .bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 8px; }
+  #status { flex: 1 1 100%; color: var(--dim); }
+  body.connected #status { color: var(--ink); }
+  body.connected #status::before { content: ""; display: inline-block; width: .6em; height: .6em; border-radius: 50%; background: var(--led); margin-right: .5em; vertical-align: .05em; }
+  .alert { border-left: 3px solid var(--warn); padding: 10px 14px; background: #2b2820; margin: 12px 0; }
+
+  section { border-top: 1px solid var(--edge); padding: 22px 0 6px; }
+  h2 { margin: 0 0 14px; font-size: 1.15rem; font-stretch: 112%; font-weight: 700; }
+  .row { display: grid; grid-template-columns: 9.5rem 1fr 3.2rem; gap: 12px; align-items: center; margin: 10px 0; }
+  .row output { color: var(--dim); text-align: right; font-variant-numeric: tabular-nums; }
+  .row.wide { grid-template-columns: 9.5rem 1fr; }
+  label { color: var(--ink); }
+  small, .hint { color: var(--dim); }
+
+  button, select {
+    font: inherit; color: var(--ink); background: var(--bezel); border: 1px solid var(--edge);
+    border-radius: 6px; padding: 8px 14px; cursor: pointer;
+  }
+  button:hover, select:hover { border-color: var(--dim); }
+  button.primary { background: var(--ink); color: var(--wall); border-color: var(--ink); font-weight: 700; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  input[type=range] { width: 100%; accent-color: var(--ink); }
+  input[type=color] { width: 3rem; height: 2.4rem; border: 1px solid var(--edge); border-radius: 6px; background: none; padding: 2px; }
+  select { width: 100%; }
+
+  .modes { display: flex; flex-wrap: wrap; gap: 8px; border: 0; padding: 0; margin: 0; }
+  .modes label { position: relative; }
+  .modes input { position: absolute; opacity: 0; }
+  .modes span { display: block; padding: 9px 14px; border: 1px solid var(--edge); border-radius: 999px; background: var(--bezel); cursor: pointer; }
+  .modes input:checked + span { background: var(--ink); color: var(--wall); border-color: var(--ink); font-weight: 700; }
+  .modes input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .presets { display: flex; gap: 6px; }
+
+  footer { margin-top: 40px; color: var(--dim); font-size: .9rem; }
+  footer a { color: var(--ink); }
+  @media (max-width: 520px) {
+    .row { grid-template-columns: 1fr 3rem; }
+    .row > label { grid-column: 1 / -1; margin-bottom: -6px; }
+    .row.wide { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <div class="stage" aria-hidden="true">
+    <div class="monitor">
+      <div>
+        <h1>SP621E LED Sync</h1>
+        <p>Your strip follows your screen and your music, straight from this page.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="bar">
+    <span id="status" role="status">Not connected</span>
+    <button id="connect" class="primary">Connect strip</button>
+    <button id="disconnect">Disconnect</button>
+    <label><input type="checkbox" id="all-devices"> Show all Bluetooth devices</label>
+  </div>
+  <p class="hint">Close the phone app first: the strip accepts one connection at a time.</p>
+  <div id="unsupported" class="alert" hidden>
+    This browser can't connect to Bluetooth devices. Open this page in Chrome or Edge on Windows, macOS, ChromeOS or Android.
+    On Linux, turn on <code>chrome://flags/#enable-experimental-web-platform-features</code> first. Safari, Firefox and iPhone aren't supported.
+  </div>
+  <div id="note" class="alert" role="alert" hidden></div>
+
+  <section>
+    <h2>Light</h2>
+    <div class="row wide"><span>Power</span><div class="presets"><button id="on">Turn on</button><button id="off">Turn off</button></div></div>
+    <div class="row"><label for="level">Brightness</label><input id="level" type="range" min="1" max="255"><output></output></div>
+    <div class="row wide"><label for="colour">Solid colour</label><input id="colour" type="color"></div>
+    <div class="row wide"><label for="effect">Effect</label><select id="effect"></select></div>
+    <div class="row"><label for="speed">Speed</label><input id="speed" type="range" min="1" max="10"><output></output></div>
+    <div class="row"><label for="length">Length</label><input id="length" type="range" min="1" max="150"><output></output></div>
+  </section>
+
+  <section>
+    <h2>Mode</h2>
+    <fieldset class="modes">
+      <legend class="hint" style="margin-bottom:10px">Sync modes ask you to share your screen or audio. Keep this tab open; it can stay in the background.</legend>
+      <label><input type="radio" name="mode" value="manual"><span>Effect</span></label>
+      <label><input type="radio" name="mode" value="music"><span>Music sync</span></label>
+      <label><input type="radio" name="mode" value="screen"><span>Screen sync</span></label>
+      <label><input type="radio" name="mode" value="av"><span>Music + Screen</span></label>
+      <label><input type="radio" name="mode" value="fade"><span>Colour fade</span></label>
+      <button id="rainbow">Rainbow</button>
+    </fieldset>
+    <div class="row wide" style="margin-top:16px"><label for="audio-src">Audio</label>
+      <select id="audio-src">
+        <option value="share">What your computer plays (share a tab or screen with audio)</option>
+        <option value="mic">Microphone</option>
+      </select>
+    </div>
+    <p class="hint">Windows and ChromeOS can share all system audio. On macOS and Linux, share the browser tab that's playing, or use the microphone.</p>
+  </section>
+
+  <section>
+    <h2>Sync tuning</h2>
+    <div class="row wide"><label for="screen-style">Screen style</label>
+      <select id="screen-style"><option value="vibrant">Vibrant (dominant colour)</option><option value="average">Average</option></select></div>
+    <div class="row wide"><span>Presets</span>
+      <div class="presets"><button data-preset="180,1.4">Movie</button><button data-preset="60,1.7">Game</button><button data-preset="450,1.2">Relax</button></div></div>
+    <div class="row"><label for="smooth">Screen smoothing</label><input id="smooth" type="range" min="0" max="500"><output></output></div>
+    <div class="row"><label for="sat">Saturation</label><input id="sat" type="range" min="1" max="3" step="0.05"><output></output></div>
+    <div class="row"><label for="boost">Brightness boost</label><input id="boost" type="range" min="1" max="3" step="0.05"><output></output></div>
+    <div class="row"><label for="glow">Min glow</label><input id="glow" type="range" min="0" max="0.3" step="0.01"><output></output></div>
+    <div class="row wide"><label for="music-style">Music style</label>
+      <select id="music-style"><option value="auto">Auto (beat tracking)</option><option value="spectrum">Spectrum</option><option value="energy">Energy</option></select></div>
+    <div class="row wide"><label for="palette">Palette</label>
+      <select id="palette"><option>auto</option><option>party</option><option>warm</option><option>cool</option><option>neon</option></select></div>
+    <div class="row"><label for="intensity">Intensity</label><input id="intensity" type="range" min="0" max="1" step="0.05"><output></output></div>
+    <div class="row"><label for="sens">Beat sensitivity</label><input id="sens" type="range" min="1" max="10"><output></output></div>
+    <div class="row"><label for="offset">Light timing ms</label><input id="offset" type="range" min="-150" max="300"><output></output></div>
+    <p><button id="reset">Reset tuning</button></p>
+  </section>
+
+  <footer>
+    <p>Want it always on, with a tray icon and start at login? Get the <a href="https://github.com/harshitrajchaurasia/sp621e-led-sync/releases/latest">desktop app</a> for Windows, macOS and Linux.</p>
+    <p>Free and open source (<a href="https://github.com/harshitrajchaurasia/sp621e-led-sync">source</a>, MIT). Everything runs in your browser; nothing is uploaded. Unofficial: not affiliated with Beaming Lights.</p>
+  </footer>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

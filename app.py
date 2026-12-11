@@ -22,8 +22,6 @@ from PIL import Image, ImageDraw, ImageTk
 
 import sync
 
-if sys.platform != "darwin":
-    import pystray
 
 FFE1 = "0000ffe1-0000-1000-8000-00805f9b34fb"
 POWER, EFFECT, BRIGHT, SPEED, LENGTH, COLOR = 0x62, 0x63, 0x66, 0x67, 0x68, 0x69
@@ -456,8 +454,15 @@ def main():
         return pystray.MenuItem(label, later(set_mode, value), radio=True,
                                 checked=lambda _: settings["mode"] == value)
 
-    # pystray's macOS backend needs the main thread, which Tk owns: no tray there
-    icon = NoTray() if MAC else pystray.Icon("BeamingLYT", tray_image(), "BeamingLYT", pystray.Menu(
+    # pystray's macOS backend needs the main thread, which Tk owns: no tray there.
+    # On Linux pystray connects to X at import, so a Wayland-only/headless session means no tray.
+    pystray = None
+    if not MAC:
+        try:
+            import pystray
+        except Exception:
+            log.exception("no system tray")
+    icon = NoTray() if pystray is None else pystray.Icon("BeamingLYT", tray_image(), "BeamingLYT", pystray.Menu(
         pystray.MenuItem("Show", later(show), default=True),
         mode_item("Effect", "manual"),
         mode_item("Music sync", "music"),
@@ -473,7 +478,7 @@ def main():
         pystray.MenuItem("Quit", later(quit_app)),
     ))
     tray = False
-    if not MAC:
+    if pystray:
         try:
             icon.run_detached()
             tray = True

@@ -1,68 +1,81 @@
 # sp621e-led-sync
 
-Free, open-source Windows controller for **SP621E Bluetooth LED strips**: screen sync (ambient light), music sync, both together, 142 built-in effects and solid colours, from a small window or the system tray.
+Free, open-source controller for **SP621E Bluetooth LED strips**: screen sync (ambient light), music sync, both together, 142 built-in effects and solid colours. Desktop app for Windows, macOS and Linux, plus a web version that runs in Chrome or Edge with nothing to install.
 
 Built for the **Beaming Lights "SmartSync / AuraSync RGBIC Monitor Backlight"**, which uses the SP621E controller (WS2812B strip). Other strips whose Bluetooth name starts with `SP6` should work too.
 
 > Unofficial project. Not affiliated with, endorsed by or supported by Beaming Lights or the controller maker. All trademarks belong to their owners.
 
+**Try it in your browser: https://harshitrajchaurasia.github.io/sp621e-led-sync/**
+
 ## Features
 
 - **Screen sync**: the strip follows the colours on your screen (games, films, videos). Picks the dominant colour the way commercial ambient-light apps do, ignores black bars and small UI elements, weights the screen edges (the strip sits behind them), with Movie / Game / Relax presets.
-- **Music sync**: real beat tracking on whatever your PC plays (no microphone needed). Pulses on the beat, changes colour on bars, breathes in breakdowns, flashes on drops. Intensity and palette settings.
+- **Music sync**: real beat tracking on whatever your computer plays. Pulses on the beat, changes colour on bars, breathes in breakdowns, flashes on drops. Intensity and palette settings.
 - **Music + Screen**: colour from the screen, brightness from the music (like Ambilight "Lumina").
 - **Effects**: all 142 built-in effects by name, speed, solid colour picker, brightness, strip length.
-- **Colour fade**: slow colour cycle driven by the PC.
-- Tray icon, starts with Windows (optional), remembers your settings, one instance only.
+- **Colour fade**: slow colour cycle driven by the computer.
+- Desktop app: tray icon (Windows, most Linux desktops), start at login, remembers your settings, one instance only.
 - No account, no cloud, no telemetry.
 
 The SP621E sets the whole strip to one colour at a time (no per-LED control), so sync modes are single-colour. For per-LED zones see [ESP32 path](docs/music-sync-research.md#4-esp32-path-per-led-zones).
 
-## Requirements
+## Web app or desktop app?
 
-- Windows 11 (tested). Windows 10 is untested; its Bluetooth update rate would be lower.
-- Bluetooth LE adapter
-- Python 3.12 to run from source or build the exe
+| | Web app | Desktop app |
+|---|---|---|
+| Install | none: open the page in Chrome or Edge | download from Releases |
+| Runs on | Windows, macOS, ChromeOS, Android; Linux with a Chrome flag | Windows, macOS, Linux |
+| Music sync source | shared tab or screen audio (all system audio on Windows/ChromeOS), or microphone | system audio (Windows, Linux), BlackHole or microphone (macOS) |
+| Screen sync | you pick the screen to share each session | automatic |
+| Runs in background | while the tab stays open | tray, start at login |
 
-## Download
+Web app notes: Safari, Firefox and iPhone have no Web Bluetooth. On Linux enable `chrome://flags/#enable-experimental-web-platform-features`. The page talks to the strip directly from your browser; nothing is uploaded.
+
+## Download (desktop app)
 
 Get the latest from [Releases](https://github.com/harshitrajchaurasia/sp621e-led-sync/releases/latest):
 
-- `BeamingLYT.exe`: single file, no install. Double-click to run.
-- `BeamingLYT-...-windows-x64.zip`: same app as a folder (starts faster). Unzip anywhere, run `BeamingLYT.exe`.
-- `...-source.zip` / `app.py` + `sync.py`: Python source (see below).
+| File | For |
+|---|---|
+| `BeamingLYT.exe` | Windows: single file, no install. Double-click to run. |
+| `BeamingLYT-windows-x64.zip` | Windows: same app as a folder (starts faster). Unzip, run `BeamingLYT.exe`. |
+| `BeamingLYT-macos-arm64.zip` | macOS on Apple silicon (M1 and later). Unzip, move `BeamingLYT.app` to Applications. |
+| `BeamingLYT-linux-x64.tar.gz` | Linux x64. `tar -xzf BeamingLYT-linux-x64.tar.gz && ./BeamingLYT` |
+| `...-source.zip`, `app.py`, `sync.py` | Python source (see below). |
 
-Turn on "Start with Windows" from the tray menu if you want it at login. The exe is unsigned, so SmartScreen may warn: "More info" > "Run anyway", or build it yourself from source.
+The builds are unsigned:
+- **Windows**: SmartScreen may warn: "More info" > "Run anyway".
+- **macOS**: if it says the app is damaged or can't be opened, run `xattr -cr /Applications/BeamingLYT.app` once, then open it. Allow Bluetooth, Screen Recording (screen sync) and Microphone (music sync) when asked.
+- Or build it yourself from source.
+
+### Platform notes
+
+- **Windows 11**: tested on real hardware. Windows 10 untested (lower Bluetooth update rate).
+- **macOS**: there is no system-audio capture on macOS. Install [BlackHole](https://github.com/ExistentialAudio/BlackHole) and set up a Multi-Output Device (speakers + BlackHole) to sync to music; without it the app uses the microphone. No tray icon on macOS: closing the window quits; "Start at login" is in the window. Intel Macs: run from source.
+- **Linux**: needs BlueZ, PulseAudio or PipeWire, and an X11 session (screen capture uses X11; on Wayland run an X11 session for screen sync). Tray icon where the desktop supports one; otherwise closing quits and "Start at login" is in the window.
+- macOS and Linux builds are produced by CI and pass startup checks, but haven't been tested with a strip yet. Reports welcome in Issues.
 
 ## Install from source
 
-```powershell
+Python 3.12. On Linux also install `python3-tk` (and `libpulse0`).
+
+```sh
 git clone https://github.com/harshitrajchaurasia/sp621e-led-sync
 cd sp621e-led-sync
 python -m venv .venv
-.\.venv\Scripts\python -m pip install -r requirements.txt
+.venv/bin/pip install -r requirements.txt        # Windows: .\.venv\Scripts\pip ...
+.venv/bin/python app.py                          # window
+.venv/bin/python app.py --tray                   # start hidden in the tray (minimised where there is none)
+.venv/bin/python app.py AA:BB:CC:DD:EE:FF        # connect to a specific address
 ```
 
-**Option A: install as an app** (exe, Start Menu shortcut, starts with Windows in the tray):
-
-```powershell
-.\build.ps1
-```
-
-It installs to `%LOCALAPPDATA%\Programs\BeamingLYT`. Turn autostart off from the tray menu ("Start with Windows"). Re-run after updating the code (quit the app from the tray first).
-
-**Option B: run from source:**
-
-```powershell
-.\.venv\Scripts\python app.py            # window
-.\.venv\Scripts\python app.py --tray     # start hidden in the tray
-.\.venv\Scripts\python app.py AA:BB:CC:DD:EE:FF   # connect to a specific address
-```
+**Windows: install as an app** (exe, Start Menu shortcut, starts with Windows in the tray): `.\build.ps1`. It installs to `%LOCALAPPDATA%\Programs\BeamingLYT`. Re-run after updating the code (quit the app from the tray first).
 
 ## Use
 
 1. Close the phone app (the controller accepts **one** Bluetooth connection at a time).
-2. Start the app. It finds the strip by name and connects (status at the top of the window).
+2. Start the app (or press **Connect strip** on the web page and pick your strip). It finds the strip by name and connects.
 3. Pick a mode: **Effect**, **Music sync**, **Screen sync**, **Music + Screen** or **Colour fade**.
 4. Tune in the **Sync tuning** panel. Changes apply live; **Reset tuning** restores defaults.
 
@@ -78,25 +91,27 @@ It installs to `%LOCALAPPDATA%\Programs\BeamingLYT`. Turn autostart off from the
 | Beat sensitivity | music trigger level |
 | Light timing ms | lights early/late vs sound (+ = later; Bluetooth speakers add delay) |
 
-Settings: `%APPDATA%\beaminglyt.json`. Log: `%APPDATA%\beaminglyt.log`.
+Settings: `%APPDATA%\beaminglyt.json` (Windows) or `~/.config/beaminglyt.json` (macOS, Linux); log next to it as `beaminglyt.log`. The web app keeps its settings in the browser.
 
 ## Troubleshooting
 
-- **Strip not found**: close the phone app, any other running copy, and anything else connected to the strip; make sure the strip is powered. Windows pairing is not needed.
+- **Strip not found**: close the phone app, any other running copy (desktop or web), and anything else connected to the strip; make sure the strip is powered. Pairing is not needed.
 - **Lights early or late vs the music**: adjust Light timing ms. Bluetooth headphones/speakers usually need a positive value.
 - **Screen sync colours washed out**: Windows HDR on makes captured colours washed out; turn HDR off for desktop use.
-- **Antivirus / SmartScreen warns about the exe**: it is built locally and unsigned. Build it yourself from this source.
+- **Antivirus / SmartScreen warns about the exe**: it is unsigned. Build it yourself from this source if you prefer.
 
 ## Development
 
-```powershell
-.\.venv\Scripts\python test_app.py      # self-test, prints "ok"
-.\.venv\Scripts\python check_strip.py   # visual hardware test (close the app first)
+```sh
+python test_app.py          # desktop engine self-test, prints "ok"
+node docs/sync.test.mjs     # web engine self-test, prints "ok"
+python check_strip.py        # visual hardware test (close the app first)
 ```
 
 - `app.py`: Bluetooth link, window, tray, autostart.
 - `sync.py`: screen, music and fade engines (pure numpy).
-- `docs/`: research and design notes behind the sync engines.
+- `docs/`: the web app (`index.html`, `app.js`, `sync.js` = port of `sync.py`, served by GitHub Pages) and research notes behind the sync engines. Keep `sync.js` in step with `sync.py`; both test files check the same cases.
+- `.github/workflows/build.yml`: builds Windows, macOS and Linux packages and attaches them to each published release.
 
 ### SP621E protocol
 
