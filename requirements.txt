@@ -4,4 +4,4 @@ mss
 soundcard
 pystray
 pillow
-dxcam
+dxcam; sys_platform == "win32"

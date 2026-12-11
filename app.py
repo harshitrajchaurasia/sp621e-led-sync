@@ -1,8 +1,8 @@
-"""BeamingLYT / SP621E RGBIC strip controller for Windows.
+"""BeamingLYT / SP621E RGBIC strip controller for Windows, Linux and macOS.
 
-Manual control, music sync (system audio loopback) and screen sync (average screen colour).
+Manual control, music sync (system audio loopback) and screen sync (dominant screen colour).
 Usage:  python app.py [BLE_ADDRESS] [--tray]
---tray starts hidden in the system tray (used by "Start with Windows").
+--tray starts hidden in the system tray (minimised where there is no tray; used by autostart).
 Close the phone app first: the controller accepts only one Bluetooth connection.
 """
 import asyncio
@@ -14,15 +14,16 @@ import queue
 import sys
 import threading
 import tkinter as tk
-import winreg
 from pathlib import Path
 from tkinter import colorchooser, ttk
 
-import pystray
 from bleak import BleakClient, BleakScanner
 from PIL import Image, ImageDraw, ImageTk
 
 import sync
+
+if sys.platform != "darwin":
+    import pystray
 
 FFE1 = "0000ffe1-0000-1000-8000-00805f9b34fb"
 POWER, EFFECT, BRIGHT, SPEED, LENGTH, COLOR = 0x62, 0x63, 0x66, 0x67, 0x68, 0x69
@@ -50,7 +51,10 @@ def effect_names():
 
 
 EFFECTS = effect_names()
-CONFIG = Path(os.environ.get("APPDATA", ".")) / "beaminglyt.json"
+WIN, MAC = sys.platform == "win32", sys.platform == "darwin"
+CONFIG = Path(os.environ.get("APPDATA") or os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "beaminglyt.json"
+LOGIN_FILE = (Path.home() / "Library/LaunchAgents/io.github.sp621e-led-sync.plist" if MAC
+              else Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "autostart/beaminglyt.desktop")
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_NAME = "BeamingLYT"
 INSTANCE_PORT = 47621  # loopback single-instance guard
@@ -70,6 +74,8 @@ def color(r, g, b, level=255):
 def fast_link(client):
     """Windows relaxes the BLE connection interval a few seconds after connecting (~8 writes/s,
     120 ms). Ask for throughput-optimised parameters (Windows 11 22H2+). Returns the request handle."""
+    if not WIN:  # BlueZ / CoreBluetooth pick their own interval; the paced loop below copes either way
+        return None
     try:
         from winrt.windows.devices.bluetooth import BluetoothLEPreferredConnectionParameters as P
 
@@ -154,14 +160,23 @@ class Strip:
                 await asyncio.sleep(2)
 
 
+def autostart_argv():
+    if getattr(sys, "frozen", False):  # packaged app
+        return [sys.executable, "--tray"]
+    py = Path(sys.executable)
+    if WIN:
+        py = py.with_name("pythonw.exe")  # no console window
+    return [str(py), str(Path(__file__).resolve()), "--tray"]
+
+
 def autostart_cmd():
-    if getattr(sys, "frozen", False):  # packaged .exe
-        return f'"{sys.executable}" --tray'
-    pyw = Path(sys.executable).with_name("pythonw.exe")  # no console window
-    return f'"{pyw}" "{Path(__file__).resolve()}" --tray'
+    return " ".join(f'"{a}"' for a in autostart_argv()[:-1]) + " --tray"
 
 
 def autostart_enabled():
+    if not WIN:
+        return LOGIN_FILE.exists()
+    import winreg
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
             winreg.QueryValueEx(k, RUN_NAME)
@@ -171,6 +186,21 @@ def autostart_enabled():
 
 
 def set_autostart(on):
+    """Windows: HKCU Run key. Linux: XDG autostart .desktop. macOS: LaunchAgent plist."""
+    if not WIN:
+        if not on:
+            LOGIN_FILE.unlink(missing_ok=True)
+            return
+        LOGIN_FILE.parent.mkdir(parents=True, exist_ok=True)
+        if MAC:
+            import plistlib
+            LOGIN_FILE.write_bytes(plistlib.dumps({"Label": LOGIN_FILE.stem, "ProgramArguments": autostart_argv(),
+                                                   "RunAtLoad": True}))
+        else:
+            LOGIN_FILE.write_text(f"[Desktop Entry]\nType=Application\nName=BeamingLYT\nExec={autostart_cmd()}\n"
+                                  "X-GNOME-Autostart-enabled=true\n")
+        return
+    import winreg
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
         if on:
             winreg.SetValueEx(k, RUN_NAME, 0, winreg.REG_SZ, autostart_cmd())
@@ -184,6 +214,17 @@ def tray_image():
     for i, c in enumerate(["#ff3b3b", "#3bff6b", "#3b8bff", "#ffd23b"]):
         d.pieslice((4, 4, 60, 60), i * 90, i * 90 + 90, fill=c)
     return img
+
+
+class NoTray:
+    """Stand-in when there is no tray icon (macOS, Linux desktops without one)."""
+    title = ""
+
+    def update_menu(self):
+        pass
+
+    def stop(self):
+        pass
 
 
 def first_instance(on_second):
@@ -211,10 +252,13 @@ def first_instance(on_second):
 def self_check():
     """`BeamingLYT.exe --check`: every lazily imported dependency resolves in the frozen build (exit code 0/1)."""
     try:
-        import dxcam, mss, soundcard  # noqa: F401  (screen + audio capture)
-        from winrt.windows.devices.bluetooth import BluetoothLEPreferredConnectionParameters  # noqa: F401
+        import bleak, mss, soundcard  # noqa: F401  (BLE, screen + audio capture)
         from PIL import ImageTk  # noqa: F401
-        soundcard.default_speaker()
+        if WIN:
+            import dxcam  # noqa: F401
+            from winrt.windows.devices.bluetooth import BluetoothLEPreferredConnectionParameters  # noqa: F401
+        if WIN and not os.environ.get("CI"):  # CI runners have no audio device
+            soundcard.default_speaker()
         log.info("check ok")
         return 0
     except Exception:
@@ -246,10 +290,7 @@ def main():
     root.title("BeamingLYT")
     root.iconphoto(True, ImageTk.PhotoImage(tray_image(), master=root))  # taskbar/title icon instead of Tk's feather
     root.resizable(False, False)
-    root.protocol("WM_DELETE_WINDOW", root.withdraw)  # close = hide to tray
     root.report_callback_exception = lambda *exc: log.error("ui callback", exc_info=exc)
-    if "--tray" in sys.argv:
-        root.withdraw()
     f = ttk.Frame(root, padding=12)
     f.grid()
 
@@ -405,6 +446,8 @@ def main():
     def quit_app():
         icon.stop()
         root.quit()  # not destroy(): poll() still touches widgets after this returns
+        if not tray:
+            root.destroy()
 
     def later(fn, *a):  # pystray callbacks run on its own thread; hop to tk thread
         return lambda *_: calls.put(lambda: fn(*a))
@@ -413,7 +456,8 @@ def main():
         return pystray.MenuItem(label, later(set_mode, value), radio=True,
                                 checked=lambda _: settings["mode"] == value)
 
-    icon = pystray.Icon("BeamingLYT", tray_image(), "BeamingLYT", pystray.Menu(
+    # pystray's macOS backend needs the main thread, which Tk owns: no tray there
+    icon = NoTray() if MAC else pystray.Icon("BeamingLYT", tray_image(), "BeamingLYT", pystray.Menu(
         pystray.MenuItem("Show", later(show), default=True),
         mode_item("Effect", "manual"),
         mode_item("Music sync", "music"),
@@ -424,11 +468,27 @@ def main():
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("Turn on", lambda *_: strip.send(pkt(POWER, 1))),
         pystray.MenuItem("Turn off", lambda *_: strip.send(pkt(POWER, 0))),
-        pystray.MenuItem("Start with Windows", lambda *_: set_autostart(not autostart_enabled()),
+        pystray.MenuItem("Start with Windows" if WIN else "Start at login", lambda *_: set_autostart(not autostart_enabled()),
                          checked=lambda _: autostart_enabled()),
         pystray.MenuItem("Quit", later(quit_app)),
     ))
-    icon.run_detached()
+    tray = False
+    if not MAC:
+        try:
+            icon.run_detached()
+            tray = True
+        except Exception:
+            log.exception("no system tray")
+    if not tray:  # no tray: closing quits, autostart opens minimised, login toggle lives in the window
+        icon = NoTray()
+        root.protocol("WM_DELETE_WINDOW", quit_app)
+        login = tk.BooleanVar(value=autostart_enabled())
+        ttk.Checkbutton(f, text="Start at login", variable=login,
+                        command=lambda: set_autostart(login.get())).grid(row=8, column=0, sticky="w", pady=(8, 0))
+    else:
+        root.protocol("WM_DELETE_WINDOW", root.withdraw)  # close = hide to tray
+    if "--tray" in sys.argv:
+        root.withdraw() if tray else root.iconify()
 
     def poll():
         while not calls.empty():

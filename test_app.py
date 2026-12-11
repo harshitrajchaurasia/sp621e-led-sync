@@ -1,6 +1,7 @@
 """Self-check for the pure parts: run `python test_app.py`."""
 import numpy as np
 
+import sys
 import threading
 import time
 
@@ -34,7 +35,7 @@ assert pkt(POWER, 0) == bytes.fromhex("a0620100")
 assert pkt(BRIGHT, 64) == bytes.fromhex("a0660140")
 assert color(255, 0, 0) == bytes.fromhex("a06904ff0000ff")
 assert color(1, 2, 3, 4)[1] == COLOR
-assert "pythonw.exe" in autostart_cmd() and autostart_cmd().endswith("--tray")
+assert autostart_cmd().endswith(" --tray") and ("pythonw.exe" in autostart_cmd() or sys.platform != "win32")
 
 # --- single instance: second launch pokes the first instead of running
 import threading
@@ -45,6 +46,24 @@ poked = threading.Event()
 assert app.first_instance(poked.set) is True
 assert app.first_instance(lambda: None) is False
 assert poked.wait(2)
+
+# --- login autostart on Linux (.desktop) and macOS (LaunchAgent plist), written to a temp dir
+import plistlib
+import tempfile
+from pathlib import Path
+
+for mac in (False, True):
+    app.WIN, app.MAC = False, mac
+    app.LOGIN_FILE = Path(tempfile.mkdtemp()) / ("a.plist" if mac else "autostart/a.desktop")
+    app.set_autostart(True)
+    assert app.autostart_enabled()
+    if mac:
+        assert plistlib.loads(app.LOGIN_FILE.read_bytes())["ProgramArguments"][-1] == "--tray"
+    else:
+        assert "\nExec=" in app.LOGIN_FILE.read_text() and app.LOGIN_FILE.read_text().count("--tray") == 1
+    app.set_autostart(False)
+    assert not app.autostart_enabled()
+app.WIN, app.MAC = sys.platform == "win32", sys.platform == "darwin"
 
 # --- screen
 red_lb = np.zeros((90, 160, 3), np.uint8)

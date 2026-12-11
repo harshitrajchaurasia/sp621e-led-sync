@@ -482,7 +482,7 @@ def make_grabber():
 
         return grab
     except Exception:
-        import mss  # GDI fallback (remote desktop, odd GPU setups)
+        import mss  # Linux (X11), macOS (needs Screen Recording permission), Windows GDI fallback
 
         s = mss.MSS()
         return lambda: np.asarray(s.grab(s.monitors[1]))[::12, ::12, 2::-1]
@@ -529,6 +529,16 @@ def av_loop(send, stop, cfg):
     music_loop(send, stop, cfg, screen=True)
 
 
+def capture_device(sc, speaker):
+    """What the PC is playing: WASAPI loopback (Windows) / PulseAudio-PipeWire monitor (Linux).
+    macOS has no loopback: use a virtual device such as BlackHole if installed, else the microphone."""
+    try:
+        return sc.get_microphone(str(speaker), include_loopback=True)
+    except Exception:
+        mics = sc.all_microphones()
+        return next((m for m in mics if "blackhole" in m.name.lower()), None) or sc.default_microphone()
+
+
 def music_loop(send, stop, cfg, screen=False):
     import warnings
 
@@ -539,7 +549,7 @@ def music_loop(send, stop, cfg, screen=False):
     ss, grab = (ScreenSync(cfg), make_grabber()) if screen else (None, None)
     while not stop.is_set():
         speaker = sc.default_speaker().name
-        mic = sc.get_microphone(str(speaker), include_loopback=True)
+        mic = capture_device(sc, speaker)
         with mic.recorder(samplerate=48000, channels=2, blocksize=512) as rec:
             check = time.monotonic()
             while not stop.is_set():

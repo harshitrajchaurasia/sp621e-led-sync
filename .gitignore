@@ -11,3 +11,6 @@
 !build.ps1
 !docs/
 !docs/*.md
+!.github/
+!.github/workflows/
+!.github/workflows/*.yml

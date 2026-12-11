@@ -1,0 +1,72 @@
+# Builds the desktop app on Windows, Linux and macOS (PyInstaller can't cross-compile).
+# Manual run: artifacts only. Publishing a GitHub release: packages are attached to it.
+name: build
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-22.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Linux system libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libpulse0 xvfb python3-tk
+      - run: pip install -r requirements.txt pyinstaller
+      - name: Tests
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a python test_app.py; else python test_app.py; fi
+      - name: Build
+        run: |
+          python -c "import app; i = app.tray_image(); i.save('icon.ico', sizes=[(16, 16), (32, 32), (48, 48), (64, 64)]); i.resize((512, 512)).save('icon.png')"
+          common="--noconfirm --windowed --name BeamingLYT --collect-data soundcard --collect-submodules bleak"
+          mkdir out
+          case "$RUNNER_OS" in
+          Windows)
+            pyinstaller $common --icon icon.ico --collect-submodules winrt app.py
+            pyinstaller $common --icon icon.ico --collect-submodules winrt --onefile --distpath one --workpath build1 app.py
+            dist/BeamingLYT/BeamingLYT.exe --check && one/BeamingLYT.exe --check
+            cp one/BeamingLYT.exe out/
+            (cd dist && 7z a -tzip ../out/BeamingLYT-windows-x64.zip BeamingLYT)
+            ;;
+          Linux)
+            pyinstaller $common --onefile --hidden-import PIL._tkinter_finder --hidden-import pystray._xorg \
+              --collect-submodules dbus_fast app.py
+            xvfb-run -a dist/BeamingLYT --check
+            tar -czf out/BeamingLYT-linux-x64.tar.gz -C dist BeamingLYT
+            ;;
+          macOS)
+            pyinstaller $common --icon icon.png --osx-bundle-identifier io.github.sp621e-led-sync app.py
+            plist=dist/BeamingLYT.app/Contents/Info.plist
+            plutil -insert NSBluetoothAlwaysUsageDescription -string "Connects to your LED strip." $plist
+            plutil -insert NSMicrophoneUsageDescription -string "Music sync listens to audio (BlackHole or microphone)." $plist
+            codesign --force --deep -s - dist/BeamingLYT.app  # ad-hoc: required on Apple Silicon after plist edit
+            dist/BeamingLYT.app/Contents/MacOS/BeamingLYT --check
+            ditto -c -k --keepParent dist/BeamingLYT.app out/BeamingLYT-macos-arm64.zip
+            ;;
+          esac
+      - name: Log on failure
+        if: failure()
+        run: cat "$APPDATA/beaminglyt.log" ~/.config/beaminglyt.log 2>/dev/null || true
+      - uses: actions/upload-artifact@v7
+        with:
+          name: BeamingLYT-${{ runner.os }}
+          path: out/*
+      - name: Attach to release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" out/* --clobber
