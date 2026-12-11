@@ -1,6 +1,6 @@
 // Self-check for the web engine (same cases as test_app.py): `node docs/sync.test.mjs` prints "ok".
 import assert from "node:assert/strict";
-import { DEFAULTS, MusicSync, ScreenSync, Smoother, analyzeFrame, avMix, rgbToHsv, Fade } from "./sync.js";
+import { DEFAULTS, MusicSync, ScreenSync, Smoother, analyzeFrame, avMix, follow, rgbToHsv, Fade } from "./sync.js";
 
 const frame = (h, w, rgb = [0, 0, 0]) => {
   const data = new Uint8ClampedArray(w * h * 4);
@@ -40,10 +40,16 @@ assert.deepEqual(new ScreenSync({ ...cfg, boost: 3 }).step(frame(90, 160, [255, 
 
 const sm = new Smoother();
 sm.update([0, 0, 0], 0.1, 0);
-assert(Math.abs(sm.update([0.2, 0, 0], 0.1, 0.1)[0] - 0.2 * (1 - Math.exp(-1))) < 1e-9);
+assert(Math.abs(sm.update([0.2, 0, 0], 0.1, 0.1)[0] - 0.2 * (1 - Math.exp(-2)) ** 2) < 1e-9);
 const sm2 = new Smoother();
 sm2.update([0, 0, 0], 0.1, 0); sm2.update([1, 0, 0], 0.1, 0.017, 0.03);
-assert(sm2.update([1, 0, 0], 0.1, 0.067, 0.03)[0] > 0.8, "held cut snaps");
+assert(sm2.update([1, 0, 0], 0.1, 0.067, 0.03)[0] > 0.6, "held cut lands fast");
+const ease = new Smoother();
+ease.update([0, 0, 0], 0.06, 0);
+const steps = Array.from({ length: 12 }, (_, i) => ease.update([1, 1, 1], 0.06, (i + 1) / 94)[0]);
+assert(steps[0] < 0.1 && steps[11] > 0.9, "Game preset eases in, lands in ~120 ms");
+let e = 0; const rise = Array.from({ length: 15 }, () => (e = follow(e, 1, 1 / 94)));
+assert(rise[0] < 0.2 && rise[14] > 0.85 && follow(1, 0, 1 / 94) > 0.95, "av envelope");
 const sm3 = new Smoother();
 sm3.update([0, 0, 0], 0.1, 0); sm3.update([1, 1, 1], 0.1, 0.017, 0.03);
 assert(Math.max(...sm3.update([0, 0, 0], 0.1, 0.034, 0.03)) < 0.2, "flash not snapped");

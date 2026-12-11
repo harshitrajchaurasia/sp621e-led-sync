@@ -142,13 +142,14 @@ class Strip:
                             batch, self._pending = list(self._pending.values()), {}
                         for p in batch:
                             # Measured: unpaced no-response writes queue in Windows, lag grows to seconds,
-                            # then writes fail "Unreachable". Colours: no response, paced ~31/s (fast link),
+                            # then writes fail "Unreachable". Colours: no response, paced ~45/s (fast link),
                             # every 8th confirmed so a backlog can never build. Others: confirmed.
                             # send() coalescing means the newest colour always goes next.
                             if p[1] == COLOR:
                                 sent += 1
                                 await c.write_gatt_char(FFE1, p, sent % 8 == 0)
-                                await asyncio.sleep(0.02)  # Windows timer rounds up to ~32 ms
+                                if sent % 8:  # a confirmed write already waited ~40 ms: sleeping too = visible hitch
+                                    await asyncio.sleep(0.02)
                             else:
                                 await c.write_gatt_char(FFE1, p, True)
                 self.status = "disconnected, retrying"
@@ -250,10 +251,11 @@ def first_instance(on_second):
 def self_check():
     """`BeamingLYT.exe --check`: every lazily imported dependency resolves in the frozen build (exit code 0/1)."""
     try:
+        if WIN:  # before soundcard: it sets the thread's COM mode, dxcam's import then fails (as in music_loop)
+            import dxcam  # noqa: F401
         import bleak, mss, soundcard  # noqa: F401  (BLE, screen + audio capture)
         from PIL import ImageTk  # noqa: F401
         if WIN:
-            import dxcam  # noqa: F401
             from winrt.windows.devices.bluetooth import BluetoothLEPreferredConnectionParameters  # noqa: F401
         if WIN and not os.environ.get("CI"):  # CI runners have no audio device
             soundcard.default_speaker()
@@ -312,8 +314,10 @@ def main():
         settings["dirty"] = True
         strip.send(pkt(BRIGHT, settings["level"]))
 
-    ttk.Label(f, text="Brightness").grid(row=2, column=0, sticky="w")
-    b = ttk.Scale(f, from_=1, to=255, command=on_bright, length=320)
+    bright_name = ttk.Label(f, text="Brightness", width=16)
+    bright_name.grid(row=2, column=0, sticky="w")
+    b = ttk.Scale(f, from_=1, to=255, length=320,
+                  command=lambda v: (on_bright(v), bright_name.config(text=f"Brightness  {round(float(v) / 2.55)} %")))
     b.set(settings["level"])
     b.grid(row=2, column=1, columnspan=3, sticky="we")
 
@@ -336,8 +340,9 @@ def main():
             settings["dirty"] = True
             strip.send(pkt(cmd, cfg[key]))
 
-        ttk.Label(f, text=label).grid(row=row, column=0, sticky="w")
-        s = ttk.Scale(f, from_=lo, to=hi, length=320, command=on)
+        name = ttk.Label(f, text=label, width=16)
+        name.grid(row=row, column=0, sticky="w")
+        s = ttk.Scale(f, from_=lo, to=hi, length=320, command=lambda v: (on(v), name.config(text=f"{label}  {cfg[key]}")))
         s.set(cfg[key])
         s.grid(row=row, column=1, columnspan=3, sticky="we")
         return s
@@ -410,8 +415,16 @@ def main():
         resets.append(lambda: (var.set(sync.DEFAULTS[key]), tune(key, str)(sync.DEFAULTS[key])))
 
     def slider(row, label, key, lo, hi):
-        ttk.Label(tf, text=label).grid(row=row, column=0, sticky="w")
-        s = ttk.Scale(tf, from_=lo, to=hi, length=260, command=tune(key))
+        name = ttk.Label(tf, text=label, width=22)  # fixed: a changing number must not shift the slider
+        name.grid(row=row, column=0, sticky="w")
+        on = tune(key)
+        fmt = "{:.2f}" if hi <= 3 else "{:.0f}"
+
+        def show_value(v):
+            on(v)
+            name.config(text=f"{label}  {fmt.format(float(v))}")
+
+        s = ttk.Scale(tf, from_=lo, to=hi, length=260, command=show_value)
         s.set(cfg[key])
         s.grid(row=row, column=1, sticky="we", pady=2)
         resets.append(lambda: s.set(sync.DEFAULTS[key]))  # set() fires tune()

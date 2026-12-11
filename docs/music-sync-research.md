@@ -103,6 +103,8 @@ Removed styles: `pulse` and `instruments` (old saved values fall back to `auto`)
 ## 5. Open items
 
 - Confirmed working with real music on the strip. Tune `offset_ms` if lights feel early/late (e.g. Bluetooth speakers).
+- Strip rate is now ~45 colours/s (no sleep after the confirmed write). Music + Screen smooths the music level with an attack/release envelope (70 / 350 ms) because game audio made brightness jump; music-only mode still uses the beat pulses directly.
+- Next: improve music sync further (2026-12-12); start by asking what feels wrong on real songs.
 - A live analyser method exists (no BLE): loopback -> `MusicSync` -> print BPM, `tempo.conf`, beats, kicks, accents, drops, tier, CPU (0.2 ms/hop measured). Recreate it from this description if needed.
 
 ## Sources

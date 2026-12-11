@@ -6,7 +6,10 @@ linear-light colour maths, letterbox removal, dominant-hue extraction, time-base
 on scene cuts, per-band auto-gain, rise/decay filters, spectral-flux beat detection with adaptive threshold.
 """
 import colorsys
+import contextlib
+import logging
 import math
+import sys
 import time
 from collections import deque
 
@@ -16,7 +19,7 @@ DEFAULTS = {
     "screen_style": "vibrant",  # vibrant = dominant colour, average = plain mean
     "music_style": "auto",  # auto | spectrum | energy
     "smooth_ms": 120,  # screen smoothing time constant
-    "saturation": 1.6,  # 1 = as on screen, higher = punchier
+    "saturation": 3.0,  # 1 = as on screen, higher = punchier (3 = max: tested best on a real strip)
     "boost": 3.0,  # screen brightness lift: 1 = follow screen, 3 = mids near full (tested best on a real strip)
     "min_bright": 0.05,  # floor so dark scenes / quiet music still glow
     "sensitivity": 5,  # beat sensitivity 1..10
@@ -37,19 +40,21 @@ def to8(rgb, wb=(1, 1, 1)):
 
 
 class Smoother:
-    """Time-based exponential smoothing (frame-rate independent). A large jump that persists for
-    `cut_hold` s = scene cut: snap with cut_tau (Hue resets its filter on cuts). Shorter jumps
-    (muzzle flash, lightning, strobes) just get normal smoothing, so they can't flash the strip."""
+    """Time-based smoothing (frame-rate independent): two exponential stages of tau/2 each, so a change
+    eases in (no first-frame jump) and still lands fast (90 % in ~1.9 tau vs 2.3 tau for one stage).
+    A large jump that persists for `cut_hold` s = scene cut: tau drops to cut_tau (Hue resets its filter
+    on cuts). Shorter jumps (muzzle flash, lightning, strobes) just get normal smoothing."""
 
     def __init__(self):
         self.value = None
+        self.mid = None  # first stage
         self.t = None
         self.jump = None  # time the current large jump started
 
     def update(self, target, tau, now, cut_tau=None, cut_dist=0.3, cut_hold=0.04):
         target = np.asarray(target, float)
         if self.value is None:
-            self.value, self.t = target, now
+            self.value, self.mid, self.t = target, target, now
             return self.value
         dt, self.t = max(now - self.t, 0.0), now
         if cut_tau is not None and np.abs(target - self.value).max() > cut_dist:
@@ -58,8 +63,9 @@ class Smoother:
                 tau = min(tau, cut_tau)
         else:
             self.jump = None
-        a = 1.0 - math.exp(-dt / tau) if tau > 0 else 1.0
-        self.value = self.value + (target - self.value) * a
+        a = 1.0 - math.exp(-2 * dt / tau) if tau > 0 else 1.0
+        self.mid = self.mid + (target - self.mid) * a
+        self.value = self.value + (self.mid - self.value) * a
         return self.value
 
 
@@ -153,7 +159,7 @@ class ScreenSync:
             self.last = col ** c["saturation"] * max(bright, c["min_bright"])
         if self.last is None:
             return 0, 0, 0
-        out = self.smooth.update(self.last, c["smooth_ms"] / 1000, now, cut_tau=0.03)
+        out = self.smooth.update(self.last, c["smooth_ms"] / 1000, now, cut_tau=0.08)  # cuts land in ~150 ms: fast, not a hard switch
         return to8(out, c["white_balance"])
 
 
@@ -474,14 +480,43 @@ def make_grabber():
     try:
         import dxcam  # DXGI desktop duplication: several x faster than GDI, only returns new frames
 
-        cam = dxcam.create(output_color="BGRA")
+        cam, retry = dxcam.create(output_color="BGRA"), 0.0
+        recent, last = {}, None  # fingerprints of recent frames (insertion order = age)
 
         def grab():
-            f = cam.grab()
-            return None if f is None else f[::12, ::12, 2::-1]
+            nonlocal cam, retry, last
+            try:
+                f = cam.grab()
+            except Exception:  # fullscreen game mode switch / alt-tab killed the duplication
+                # dxcam keeps one camera per output and create() hands the dead one back unless released
+                with contextlib.suppress(Exception):
+                    cam.release()
+                if time.monotonic() > retry:  # create() sleeps 0.1 s: don't stall the audio loop every hop
+                    retry = time.monotonic() + 0.5
+                    with contextlib.suppress(Exception):  # fails mid-transition: next call retries
+                        cam = dxcam.create(output_color="BGRA")
+                return None
+            if f is None:
+                return None
+            small = f[::12, ::12, 2::-1]
+            # Exclusive-fullscreen games (measured, CS:GO): DXGI returns live frames interleaved ~50 % with one
+            # frozen old frame, so the strip flickered between scenes. Live frames never repeat an older frame
+            # byte for byte: an exact repeat that isn't the last frame is that stale image. Skip it.
+            key = hash(small[::4, ::4].tobytes())
+            stale = key in recent and key != last
+            recent.pop(key, None)
+            recent[key] = None  # refresh: a stale frame that keeps coming back stays known
+            if len(recent) > 32:
+                del recent[next(iter(recent))]
+            if stale:
+                return None
+            last = key
+            return small
 
         return grab
     except Exception:
+        if sys.platform == "win32":  # GDI sees black in fullscreen games: make the fallback visible in the log
+            logging.exception("dxcam unavailable, using GDI capture")
         import mss  # Linux (X11), macOS (needs Screen Recording permission), Windows GDI fallback
 
         s = mss.MSS()
@@ -525,6 +560,12 @@ def av_mix(screen_rgb8, level, min_bright, intensity):
     return to8(col * max(max(s.max(), 0.3) * (1 - depth + depth * level ** 2), min_bright))
 
 
+def follow(env, x, dt, attack=0.07, release=0.35):
+    """Attack/release envelope: game audio (shots, explosions) swells the brightness within ~150 ms
+    and lets it fall back over ~0.8 s, instead of beat-pulse jumps between two frames."""
+    return env + (x - env) * (1 - math.exp(-dt / (attack if x > env else release)))
+
+
 def av_loop(send, stop, cfg):
     music_loop(send, stop, cfg, screen=True)
 
@@ -542,11 +583,14 @@ def capture_device(sc, speaker):
 def music_loop(send, stop, cfg, screen=False):
     import warnings
 
+    # grabber first: soundcard's import sets this thread's COM mode and dxcam's import then fails
+    # ("Cannot change thread mode"), silently falling back to GDI, which sees black in fullscreen games
+    ss, grab = (ScreenSync(cfg), make_grabber()) if screen else (None, None)
+    env = 0.0  # music level envelope for Music + Screen
     import soundcard as sc
 
     warnings.filterwarnings("ignore", category=sc.SoundcardRuntimeWarning)  # silence = "discontinuity"
     sync = MusicSync(cfg)
-    ss, grab = (ScreenSync(cfg), make_grabber()) if screen else (None, None)
     while not stop.is_set():
         speaker = sc.default_speaker().name
         mic = capture_device(sc, speaker)
@@ -560,7 +604,8 @@ def music_loop(send, stop, cfg, screen=False):
                         frame = grab()
                     except Exception:  # display mode change: rebuild capture
                         frame, grab = None, make_grabber()
-                    rgb = av_mix(ss.step(frame, now), sync.level, cfg["min_bright"], cfg["intensity"])
+                    env = follow(env, sync.level, 512 / 48000)
+                    rgb = av_mix(ss.step(frame, now), env, cfg["min_bright"], cfg["intensity"])
                 send(rgb)
                 if time.monotonic() - check > 2:  # follow output device switches (headphones etc.)
                     check = time.monotonic()

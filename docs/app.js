@@ -1,5 +1,5 @@
 // Web version of the desktop app: Web Bluetooth -> SP621E, screen capture + audio in the browser.
-import { DEFAULTS, ScreenSync, MusicSync, Fade, avMix } from "./sync.js";
+import { DEFAULTS, ScreenSync, MusicSync, Fade, avMix, follow } from "./sync.js";
 
 const SERVICE = 0xffe0, CHAR = 0xffe1;
 const POWER = 0x62, EFFECT = 0x63, BRIGHT = 0x66, SPEED = 0x67, LENGTH = 0x68, COLOR = 0x69, SOLID = 0xbe;
@@ -183,9 +183,13 @@ async function setMode(m) {
       const a = await audioStream(display); if (a !== display) streams.push(a);
       const ms = new MusicSync(cfg), ss = m === "av" ? new ScreenSync(cfg) : null;
       const fr = display ? frameReader(display.getVideoTracks()[0]) : null;
+      let env = 0;
       const close = await audioHops(a, (hop, now) => {
         let rgb = ms.step(hop, now);
-        if (ss) { rgb = avMix(ss.step(fr.latest, now), ms.level, cfg.min_bright, cfg.intensity); fr.latest = null; }
+        if (ss) {
+          env = follow(env, ms.level, 512 / 48000);
+          rgb = avMix(ss.step(fr.latest, now), env, cfg.min_bright, cfg.intensity); fr.latest = null;
+        }
         sendColor(rgb);
       });
       stopMode = () => { close(); fr?.stop(); };

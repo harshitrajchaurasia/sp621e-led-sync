@@ -124,11 +124,15 @@ assert ScreenSync(dict(cfg, boost=3.0)).step(np.full((90, 160, 3), 255, np.uint8
 
 sm = Smoother()
 sm.update([0, 0, 0], 0.1, 0.0)
-assert abs(sm.update([0.2, 0, 0], 0.1, 0.1)[0] - 0.2 * (1 - np.exp(-1))) < 1e-9  # one time constant
+assert abs(sm.update([0.2, 0, 0], 0.1, 0.1)[0] - 0.2 * (1 - np.exp(-2)) ** 2) < 1e-9  # two stages of tau/2
 sm2 = Smoother()
 sm2.update([0, 0, 0], 0.1, 0.0)
 sm2.update([1, 0, 0], 0.1, 0.017, cut_tau=0.03)
-assert sm2.update([1, 0, 0], 0.1, 0.067, cut_tau=0.03)[0] > 0.8  # held scene cut snaps fast
+assert sm2.update([1, 0, 0], 0.1, 0.067, cut_tau=0.03)[0] > 0.6  # held scene cut lands fast
+ease = Smoother()
+ease.update([0, 0, 0], 0.06, 0)  # Game preset: eases in (no jump on the first frame), lands within ~120 ms
+steps = [ease.update([1, 1, 1], 0.06, i / 94)[0] for i in range(1, 13)]
+assert steps[0] < 0.1 and steps[-1] > 0.9, steps  # one stage would jump 0.16
 sm3 = Smoother()
 sm3.update([0, 0, 0], 0.1, 0.0)
 sm3.update([1, 1, 1], 0.1, 0.017, cut_tau=0.03)  # one-frame white flash (muzzle flash)
@@ -217,7 +221,11 @@ r, g, b = outs[-1]
 assert r > 150 and g < r / 3 and b < r / 3, outs[-1]
 
 # music + screen: screen hue, beat brightness; silent black screen still glows
-from sync import av_mix
+from sync import av_mix, follow
+e = 0.0
+rise = [e := follow(e, 1.0, 1 / 94) for _ in range(15)]  # gunshot: swells over ~150 ms, not one frame
+assert rise[0] < 0.2 and rise[-1] > 0.85, rise
+assert follow(1.0, 0.0, 1 / 94) > 0.95  # falls back slowly
 assert av_mix((0, 0, 255), 1.0, 0.05, 0.7) == (0, 0, 255)  # bright scene + beat = full
 assert av_mix((0, 0, 255), 0.0, 0.05, 1.0) == (0, 0, 13)  # silence at full intensity: down to the floor
 assert av_mix((0, 0, 13), 1.0, 0.05, 0.7) == (0, 0, 76)  # dark scene: beats still show, but only 0.3
@@ -225,5 +233,46 @@ assert av_mix((40, 20, 0), 0.0, 0.1, 0.7) == (26, 13, 0)  # colour kept at the f
 assert av_mix((0, 0, 0), 0.0, 0.1, 0.7) == (26, 26, 26)
 dim, loud = av_mix((128, 0, 0), 1.0, 0.05, 0.7), av_mix((255, 0, 0), 1.0, 0.05, 0.7)
 assert dim[0] < loud[0] * 0.6, (dim, loud)  # screen brightness still matters on loud audio
+
+# screen capture survives a fullscreen game's mode switch: dxcam hands back the same dead camera
+# from create() unless it was released, so grab() must release it and make a new one
+import types
+import sync
+
+
+class Cam:
+    def __init__(self, dead):
+        self.dead, self.is_released, self.frames = dead, False, []
+
+    def grab(self):
+        if self.dead or self.is_released:
+            raise RuntimeError("access lost")
+        return np.full((24, 24, 4), self.frames.pop(0) if self.frames else 0, np.uint8)
+
+    def release(self):
+        self.is_released = True
+
+
+cams = [Cam(dead=True)]
+def create(output_color):
+    if cams[-1].is_released:
+        cams.append(Cam(dead=False))
+    return cams[-1]
+
+
+real = sys.modules.get("dxcam")
+sys.modules["dxcam"] = types.SimpleNamespace(create=create)
+try:
+    grab = sync.make_grabber()
+    assert grab() is None  # dead camera: released and replaced
+    assert len(cams) == 2 and grab().shape == (2, 2, 3)
+    # fullscreen game: live frames 1, 2, 3... interleaved with a frozen old frame 9
+    cams[-1].frames = [9, 1, 9, 2, 9, 9, 3, 4, 9, 5]
+    got = [None if (g := grab()) is None else int(g[0, 0, 0]) for _ in range(10)]
+    assert got == [9, 1, None, 2, None, None, 3, 4, None, 5], got  # only its first sighting gets through
+finally:
+    sys.modules.pop("dxcam")
+    if real is not None:
+        sys.modules["dxcam"] = real
 
 print("ok")

@@ -108,6 +108,24 @@ Original plan:
 - Music + Screen captures the screen on every audio hop (~94/s). Whole app in this mode on the test PC: ~7 % GPU, ~65 % of one CPU core (not the main load there, but the obvious saving). Capping capture to ~30/s would cut that with no visible change (screen colour is smoothed anyway).
 - Web app and macOS/Linux builds use the same algorithm; screen capture there is browser `getDisplayMedia` / `mss`.
 
+## 6. Games (CS:GO on Windows, 2026-12-12)
+
+- Exclusive-fullscreen games: DXGI desktop duplication returned live frames interleaved ~50 % with one frozen
+  old frame (from when the game took over the display), both reported as real updates. The strip flickered between
+  the live scene and the old one. Fix: drop any frame that exactly repeats an older one (live frames never do).
+  Fullscreen Windowed avoids the problem.
+- A fullscreen mode switch (alt-tab, stretched resolution) can kill the capture; the grabber now releases and
+  recreates it.
+- Instant colour/brightness switches looked janky in games. Smoothing is now two exponential stages (eases in, no
+  first-frame jump; Game preset lands in ~120 ms) and scene cuts take ~150 ms instead of ~30 ms. In Music + Screen,
+  the music level goes through an attack/release envelope (70 / 350 ms), so gunshots swell instead of jumping.
+  On a 15 s recording the largest per-update step fell from 135 to 13 (Music + Screen) and 53 to 30 (Screen).
+- Per-zone edge picking (Ambit style: edge zones pushed outward, anchor pixel, then the zone colours clustered) was
+  compared on the same recording. For a single-colour strip it was worse: on Mirage the sky-blue top edge outvoted
+  sand split into shades, and it flipped more (22 vs 9 times in 673 frames). Kept the whole-frame, edge-weighted pick.
+- Strip update rate: about 45 colours/s is the Bluetooth ceiling. Removing the sleep after each confirmed write
+  took it from ~40 to ~45/s and evened the gaps; other pacing tricks gained nothing.
+
 ## Sources
 - Eight Group Ambit2 manual: https://www.eightgroup.com/upload/product/6451/download/EIGHT-LIMITED-Backlight-Ambit2-user-manual.pdf
 - Mitsuko AmbiMotion 2.0: https://manuals.plus/asin/B0F7FBS169

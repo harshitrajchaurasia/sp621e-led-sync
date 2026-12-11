@@ -6,7 +6,7 @@ export const DEFAULTS = {
   screen_style: "vibrant", // vibrant = dominant colour, average = plain mean
   music_style: "auto", // auto | spectrum | energy
   smooth_ms: 120, // screen smoothing time constant
-  saturation: 1.6, // 1 = as on screen, higher = punchier
+  saturation: 3.0, // 1 = as on screen, higher = punchier (3 = max: tested best on a real strip)
   boost: 3.0, // screen brightness lift: 1 = follow screen, 3 = mids near full
   min_bright: 0.05, // floor so dark scenes / quiet music still glow
   sensitivity: 5, // beat sensitivity 1..10
@@ -50,9 +50,10 @@ export function rgbToHsv(r, g, b) {
 // Time-based exponential smoothing. A large jump that persists `cutHold` s = scene cut: snap with
 // cutTau. Shorter jumps (muzzle flash, lightning) get normal smoothing, so they can't flash the strip.
 export class Smoother {
-  constructor() { this.value = null; this.t = null; this.jump = null; }
+  // two exponential stages of tau/2: changes ease in (no first-frame jump) and still land fast
+  constructor() { this.value = null; this.mid = null; this.t = null; this.jump = null; }
   update(target, tau, now, cutTau = null, cutDist = 0.3, cutHold = 0.04) {
-    if (this.value === null) { this.value = [...target]; this.t = now; return this.value; }
+    if (this.value === null) { this.value = [...target]; this.mid = [...target]; this.t = now; return this.value; }
     const dt = Math.max(now - this.t, 0);
     this.t = now;
     const far = Math.max(...target.map((x, i) => Math.abs(x - this.value[i]))) > cutDist;
@@ -60,8 +61,9 @@ export class Smoother {
       if (this.jump === null) this.jump = now;
       if (now - this.jump >= cutHold) tau = Math.min(tau, cutTau);
     } else this.jump = null;
-    const a = tau > 0 ? 1 - Math.exp(-dt / tau) : 1;
-    this.value = this.value.map((v, i) => v + (target[i] - v) * a);
+    const a = tau > 0 ? 1 - Math.exp(-2 * dt / tau) : 1;
+    this.mid = this.mid.map((v, i) => v + (target[i] - v) * a);
+    this.value = this.value.map((v, i) => v + (this.mid[i] - v) * a);
     return this.value;
   }
 }
@@ -180,11 +182,14 @@ export class ScreenSync {
       this.last = col.map((v) => v ** c.saturation * b);
     }
     if (!this.last) return [0, 0, 0];
-    return to8(this.smooth.update(this.last, c.smooth_ms / 1000, now, 0.03), c.white_balance);
+    return to8(this.smooth.update(this.last, c.smooth_ms / 1000, now, 0.08), c.white_balance);
   }
 }
 
 // Music + screen (Ambilight "Lumina"): colour from the screen, brightness = screen brightness x music.
+// attack/release envelope: game audio swells brightness within ~150 ms instead of jumping
+export const follow = (env, x, dt, attack = 0.07, release = 0.35) => env + (x - env) * (1 - Math.exp(-dt / (x > env ? attack : release)));
+
 export function avMix(screen8, level, minBright, intensity) {
   const s = screen8.map((v) => v / 255), m = Math.max(...s);
   const col = m > 0 ? s.map((v) => v / m) : [1, 1, 1];
