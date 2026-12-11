@@ -84,7 +84,7 @@ Studied for ideas on how a shipping product picks a screen colour. No Ambit code
 
 ## 4. Plan (2026-12-11; step 5 dropped: HDR was off on the test PC)
 
-Implemented 2026-12-11: steps 1-4 and 6 (final numbers in README "How sync works"). Differences from the
+Implemented 2026-12-11: steps 1-4 and 6 (final numbers in `sync.py`, mirrored in `docs/sync.js`). Differences from the
 plan: continuity bonus = 0.5 x (1 - RGB distance / sqrt 3); presets are buttons that set the existing smoothing and
 saturation sliders; flash safety = a big jump must persist 40 ms before the fast "cut" snap (instead of a luminance
 rate limiter). Timing: 4.8 ms/frame on a real 2560x1440 capture (was ~11 ms before vectorising k-means).
@@ -102,6 +102,11 @@ Original plan:
    hue from screen with slower screen smoothing. Depth from `intensity`.
 5. HDR: detect Windows HDR and correct the capture (or tell the user). Needs a check on the user's monitor.
 6. Tests: synthetic frames (speck vs large region, two-cluster flip-flop, dark scene, letterbox, cut), av brightness.
+
+## 5. Open items
+
+- Music + Screen captures the screen on every audio hop (~94/s). Whole app in this mode on the test PC: ~7 % GPU, ~65 % of one CPU core (not the main load there, but the obvious saving). Capping capture to ~30/s would cut that with no visible change (screen colour is smoothed anyway).
+- Web app and macOS/Linux builds use the same algorithm; screen capture there is browser `getDisplayMedia` / `mss`.
 
 ## Sources
 - Eight Group Ambit2 manual: https://www.eightgroup.com/upload/product/6451/download/EIGHT-LIMITED-Backlight-Ambit2-user-manual.pdf
