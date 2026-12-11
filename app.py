@@ -444,7 +444,7 @@ def main():
     def quit_app():
         icon.stop()
         root.quit()  # not destroy(): poll() still touches widgets after this returns
-        if not tray:
+        if not (WIN and tray):
             root.destroy()
 
     def later(fn, *a):  # pystray callbacks run on its own thread; hop to tk thread
@@ -484,8 +484,11 @@ def main():
             tray = True
         except Exception:
             log.exception("no system tray")
-    if not tray:  # no tray: closing quits, autostart opens minimised, login toggle lives in the window
+    if not tray:
         icon = NoTray()
+    # Linux trays can start yet never dock (GNOME, bare X), so only Windows hides to the tray on close.
+    # Elsewhere closing quits, --tray (autostart) opens minimised, and the login toggle lives in the window.
+    if not (WIN and tray):
         root.protocol("WM_DELETE_WINDOW", quit_app)
         login = tk.BooleanVar(value=autostart_enabled())
         ttk.Checkbutton(f, text="Start at login", variable=login,
@@ -493,7 +496,7 @@ def main():
     else:
         root.protocol("WM_DELETE_WINDOW", root.withdraw)  # close = hide to tray
     if "--tray" in sys.argv:
-        root.withdraw() if tray else root.iconify()
+        root.withdraw() if WIN and tray else root.iconify()
 
     def poll():
         while not calls.empty():

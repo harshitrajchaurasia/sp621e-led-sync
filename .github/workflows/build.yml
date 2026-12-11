@@ -24,7 +24,9 @@ jobs:
           python-version: "3.12"
       - name: Linux system libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libpulse0 xvfb python3-tk
+        run: |
+          sudo apt-get update && sudo apt-get install -y libpulse0 pulseaudio xvfb python3-tk libxcb-render0 libxcb-shm0
+          pulseaudio --start --exit-idle-time=-1  # soundcard connects to a sound server at import
       - run: pip install -r requirements.txt pyinstaller
       - name: Tests
         run: |

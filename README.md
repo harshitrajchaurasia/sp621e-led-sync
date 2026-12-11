@@ -53,12 +53,12 @@ The builds are unsigned:
 
 - **Windows 11**: tested on real hardware. Windows 10 untested (lower Bluetooth update rate).
 - **macOS**: there is no system-audio capture on macOS. Install [BlackHole](https://github.com/ExistentialAudio/BlackHole) and set up a Multi-Output Device (speakers + BlackHole) to sync to music; without it the app uses the microphone. No tray icon on macOS: closing the window quits; "Start at login" is in the window. Intel Macs: run from source.
-- **Linux**: needs BlueZ, PulseAudio or PipeWire, and an X11 session (screen capture uses X11; on Wayland run an X11 session for screen sync). Tray icon where the desktop supports one; otherwise closing quits and "Start at login" is in the window.
+- **Linux**: needs BlueZ, PulseAudio or PipeWire, libxcb (preinstalled on desktops), and an X11 session (screen capture uses X11; on Wayland run an X11 session for screen sync). Closing the window quits; "Start at login" is in the window; a tray icon is added where the desktop supports one.
 - macOS and Linux builds are produced by CI and pass startup checks, but haven't been tested with a strip yet. Reports welcome in Issues.
 
 ## Install from source
 
-Python 3.12. On Linux also install `python3-tk` (and `libpulse0`).
+Python 3.12. On Linux also install `python3-tk`, `libpulse0`, `libxcb-render0`, `libxcb-shm0` (Debian/Ubuntu names; most desktops already have them).
 
 ```sh
 git clone https://github.com/harshitrajchaurasia/sp621e-led-sync
