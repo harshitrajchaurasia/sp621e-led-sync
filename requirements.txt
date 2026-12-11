@@ -1,0 +1,7 @@
+bleak
+numpy
+mss
+soundcard
+pystray
+pillow
+dxcam

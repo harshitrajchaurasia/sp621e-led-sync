@@ -1,0 +1,13 @@
+# whitelist: only project files are tracked
+*
+!.gitignore
+!README.md
+!LICENSE
+!requirements.txt
+!app.py
+!sync.py
+!test_app.py
+!check_strip.py
+!build.ps1
+!docs/
+!docs/*.md
