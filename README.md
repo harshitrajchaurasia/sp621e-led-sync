@@ -24,7 +24,17 @@ The SP621E sets the whole strip to one colour at a time (no per-LED control), so
 - Bluetooth LE adapter
 - Python 3.12 to run from source or build the exe
 
-## Install
+## Download
+
+Get the latest from [Releases](https://github.com/harshitrajchaurasia/sp621e-led-sync/releases/latest):
+
+- `BeamingLYT.exe`: single file, no install. Double-click to run.
+- `BeamingLYT-...-windows-x64.zip`: same app as a folder (starts faster). Unzip anywhere, run `BeamingLYT.exe`.
+- `...-source.zip` / `app.py` + `sync.py`: Python source (see below).
+
+Turn on "Start with Windows" from the tray menu if you want it at login. The exe is unsigned, so SmartScreen may warn: "More info" > "Run anyway", or build it yourself from source.
+
+## Install from source
 
 ```powershell
 git clone https://github.com/harshitrajchaurasia/sp621e-led-sync
