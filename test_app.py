@@ -220,6 +220,35 @@ m, outs, _ = run(0.5 * np.sin(2 * np.pi * 80 * t), "spectrum")  # pure bass -> r
 r, g, b = outs[-1]
 assert r > 150 and g < r / 3 and b < r / 3, outs[-1]
 
+# visualizer: hue follows the notes (A vs D#: opposite on the circle of fifths), brightness follows every hit
+t5 = np.arange(SR * 5) / SR  # no hits: colour drifts to the chord over 1.5 s
+hue = lambda f: _cs.rgb_to_hsv(*(np.array(run(0.3 * np.sin(2 * np.pi * f * t5), "visualizer")[1][-1]) / 255))[0]
+assert abs((hue(220) - hue(311.1) + 0.5) % 1 - 0.5) > 0.4, (hue(220), hue(311.1))
+assert abs((hue(220) - hue(330) + 0.5) % 1 - 0.5) < 0.15  # fifth apart = neighbouring colours
+# within a song, a chord change (A -> E, a fifth) shows as a clear colour change: spread x3 around the key
+t8, t3 = np.arange(SR * 8) / SR, np.arange(SR * 3) / SR
+outs = run(0.3 * np.r_[np.sin(2 * np.pi * 220 * t8), np.sin(2 * np.pi * 330 * t3)], "visualizer")[1]
+h1, h2 = (_cs.rgb_to_hsv(*(np.array(outs[i]) / 255))[0] for i in (len(t8) // HOP - 1, -1))
+assert abs((h1 - h2 + 0.5) % 1 - 0.5) > 0.18, (h1, h2)
+x, _ = kit(6, bpm=120)
+v = [max(o) for o in run(x, "visualizer")[1][len(x) // HOP // 2:]]
+assert np.ptp(v) > 120, np.ptp(v)
+rng = np.random.default_rng(3)  # piano, no drums: still pops on its own note attacks (threshold adapts per song)
+x = np.zeros(SR * 12)
+for k, at in enumerate(np.cumsum(rng.choice([0.25, 0.5, 0.75], 30))):
+    u = np.arange(SR) / SR
+    note = np.exp(-u / 0.5) * sum(np.sin(2 * np.pi * 220 * 2 ** (k * 5 % 15 / 12) * j * u) / j for j in range(1, 6))
+    i0 = int(at * SR)
+    x[i0:i0 + SR] += (rng.uniform(0.1, 0.3) * note)[:len(x[i0:i0 + SR])]
+m = MusicSync(dict(DEFAULTS, music_style="visualizer"))
+pops = 0
+for i in range(0, len(x) - HOP, HOP):
+    t0 = m.vhit
+    m.step(x[i:i + HOP], (i + HOP) / SR)
+    pops += m.vhit != t0 and i > 4 * SR
+assert 1.0 < pops / 8 <= 3.0, pops / 8
+assert max(max(o) for o in run(np.zeros(SR * 2), "visualizer")[1]) <= round(DEFAULTS["min_bright"] * 255) + 1
+
 # music + screen: screen hue, beat brightness; silent black screen still glows
 from sync import av_mix, follow
 e = 0.0

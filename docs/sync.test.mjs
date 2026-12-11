@@ -132,6 +132,47 @@ assert.equal(run(kit(16, 1, 124, [6, 10])[0])[0].drops, 1, "one drop");
   const outs = run(x, "spectrum")[1], [r, g, b] = outs[outs.length - 1];
   assert(r > 150 && g < r / 3 && b < r / 3, `spectrum ${outs[outs.length - 1]}`);
 }
+{ // visualizer: hue follows the notes, brightness follows every hit
+  const tone = (fq) => Float64Array.from({ length: SR * 5 }, (_, i) => 0.3 * Math.sin((2 * Math.PI * fq * i) / SR));
+  const hue = (fq) => { const o = run(tone(fq), "visualizer")[1]; return rgbToHsv(...o[o.length - 1].map((v) => v / 255))[0]; };
+  const dist = (a, b) => Math.abs(((a - b + 1.5) % 1) - 0.5);
+  assert(dist(hue(220), hue(311.1)) > 0.4, "tritone = opposite hues");
+  assert(dist(hue(220), hue(330)) < 0.15, "fifth = neighbouring hues");
+  { // within a song, a chord change (A -> E) is a clear colour change: spread x3 around the key
+    const ch = Float64Array.from({ length: SR * 11 }, (_, i) => 0.3 * Math.sin(2 * Math.PI * (i < SR * 8 ? 220 : 330) * i / SR));
+    const o = run(ch, "visualizer")[1], h = (c) => rgbToHsv(...c.map((v) => v / 255))[0];
+    const d = dist(h(o[Math.trunc(SR * 8 / HOP) - 1]), h(o[o.length - 1]));
+    assert(d > 0.18, `chord change spread ${d}`);
+  }
+  const [x] = kit(6, 1, 120), o = run(x, "visualizer")[1].slice(Math.trunc(x.length / HOP / 2)).map((c) => Math.max(...c));
+  assert(Math.max(...o) - Math.min(...o) > 120, "visualizer contrast");
+  { // piano, no drums: still pops on its own note attacks (threshold adapts per song)
+    const xs = new Float64Array(SR * 12);
+    let at = 0, k = 0, seed = 3;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+    while (true) {
+      at += [0.25, 0.5, 0.75][Math.floor(rnd() * 3)];
+      const i0 = Math.floor(at * SR);
+      if (i0 >= xs.length) break;
+      const amp = 0.1 + 0.2 * rnd(), f0 = 220 * 2 ** (((k++ * 5) % 15) / 12);
+      for (let i = 0; i < SR && i0 + i < xs.length; i++) {
+        const u = i / SR;
+        let v = 0;
+        for (let j = 1; j < 6; j++) v += Math.sin(2 * Math.PI * f0 * j * u) / j;
+        xs[i0 + i] += amp * Math.exp(-u / 0.5) * v;
+      }
+    }
+    const m = new MusicSync({ ...DEFAULTS, music_style: "visualizer" });
+    let pops = 0;
+    for (let i = 0; i + HOP <= xs.length - HOP; i += HOP) {
+      const t0 = m.vhit;
+      m.step(xs.subarray(i, i + HOP), (i + HOP) / SR);
+      if (m.vhit !== t0 && i > 4 * SR) pops++;
+    }
+    assert(pops / 8 > 1 && pops / 8 <= 3, `piano pops ${pops / 8}`);
+  }
+  assert(Math.max(...run(new Float64Array(SR * 2), "visualizer")[1].map((c) => Math.max(...c))) <= Math.round(DEFAULTS.min_bright * 255) + 1, "visualizer silence");
+}
 assert.deepEqual(avMix([0, 0, 255], 1, 0.05, 0.7), [0, 0, 255]);
 assert.deepEqual(avMix([0, 0, 255], 0, 0.05, 1), [0, 0, 13]);
 assert.deepEqual(avMix([0, 0, 13], 1, 0.05, 0.7), [0, 0, 77]); // Python rounds half to even: 76

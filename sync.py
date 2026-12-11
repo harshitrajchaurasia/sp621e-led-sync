@@ -17,7 +17,7 @@ import numpy as np
 
 DEFAULTS = {
     "screen_style": "vibrant",  # vibrant = dominant colour, average = plain mean
-    "music_style": "auto",  # auto | spectrum | energy
+    "music_style": "visualizer",  # visualizer | auto | spectrum | energy
     "smooth_ms": 120,  # screen smoothing time constant
     "saturation": 3.0,  # 1 = as on screen, higher = punchier (3 = max: tested best on a real strip)
     "boost": 3.0,  # screen brightness lift: 1 = follow screen, 3 = mids near full (tested best on a real strip)
@@ -291,6 +291,7 @@ class MusicSync:
     """Audio hops -> colour.
     auto:     beat-tracked pulse, colour steps on bars (faster when energetic), palette from energy,
               white accents on off-beat hits, breakdown breathing, drop flash when the kick returns
+    visualizer: hue from the notes playing (chroma on the circle of fifths), brightness from loudness + every onset
     spectrum: bass/mid/treble drive red/green/blue
     energy:   loudness drives brightness, spectral brightness (centroid) drives hue warm->cool
     """
@@ -312,6 +313,18 @@ class MusicSync:
             idx[i] = max(idx[i], idx[i - 1] + 1)
         self.edges = idx
         self.low = np.geomspace(40, 16000, 25)[1:] <= 160  # kick-range log bands
+        # visualizer: own 8192 window (5.9 Hz bins: a semitone apart from ~120 Hz up), each 130 Hz..4 kHz bin's
+        # pitch class placed on the circle of fifths (related keys = near hues)
+        self.cbuf, self.cwin = np.zeros(8192), np.hanning(8192)
+        cf = np.fft.rfftfreq(8192, 1 / sr)
+        sel = (cf > 130) & (cf < 4000)
+        ang = 2 * np.pi * ((np.round(12 * np.log2(cf[sel] / 440)).astype(int) * 7) % 12) / 12
+        self.chroma = sel, np.cos(ang), np.sin(ang)
+        self.hx = self.hy = self.kx = self.ky = 0.0  # chord / song key (chroma vectors)
+        self.blong, self.batt = np.full(3, 1e-6), np.zeros(3)  # per-band long average / fast follower (MilkDrop)
+        self.gpeak = self.gfall = 0.0  # cava gravity fall-off
+        self.flux_avg, self.spark, self.vhue, self.vhit = 1e-3, 0.0, 0.0, -1.0
+        self.pthr = 2.0  # pop threshold (onset strength / its 1 s average), adapts per song
         self.prev_log = None
         self.kick = Onset(f, 40, 160, 0.2)
         self.accent = Onset(f, 180, 16000, 0.12)  # snare / clap / hat / stabs
@@ -406,6 +419,7 @@ class MusicSync:
         # decay first, so a flash triggered below shows at full strength this frame
         self.pulse *= math.exp(-dt / max(0.08, 0.3 * P))  # dips well before the next beat
         self.white *= math.exp(-dt / (0.25 if self.drops and self.white > 0.6 else 0.1))
+        p0 = self.pulse  # visualizer: pulse rising this hop = pop
         if kick:
             if breakdown and self.last_kick > 0 and i >= 0.3 and self._flash_ok(now):  # kick back = drop
                 self.drops += 1
@@ -442,6 +456,56 @@ class MusicSync:
         if style == "spectrum":
             rgb = np.clip(self.energy ** 1.5 * (0.7 + 0.3 * self.pulse) * 1.2, 0, 1)
             self.level = float(rgb.max())
+        elif style == "visualizer":  # reacts to everything: notes/chords -> hue, loudness + every hit -> brightness
+            # MilkDrop: each band vs its own ~4 s average (1 = usual level), so vocals and hats count like the kick
+            if on:
+                self.blong += (e - self.blong) * (1 - math.exp(-dt / 4))
+            rel = e / self.blong if on else np.zeros(3)
+            self.batt += (rel - self.batt) * np.where(rel > self.batt, 1 - math.exp(-dt / 0.02), 1 - math.exp(-dt / 0.05))
+            drive = float(np.clip((self.batt - 0.7) / 1.3, 0, 1) @ [0.45, 0.35, 0.2])
+            # cava gravity: hold the peak, then fall faster and faster (natural drop, no flicker)
+            self.gfall += 0.028 * dt * 66
+            g = max(drive, self.gpeak * (1 - self.gfall ** 2 * 2.6))
+            if g <= drive:
+                self.gpeak, self.gfall = drive, 0.0
+            self.flux_avg += (strength - self.flux_avg) * (1 - math.exp(-dt))
+            hit = min(max(strength / (3 * self.flux_avg + 1e-6) - 0.3, 0.0), 1.0)  # any band: kick, snare, hat, vocal onset
+            self.spark = max(hit, self.spark * math.exp(-dt / 0.08))
+            self.cbuf = np.roll(self.cbuf, -n)
+            self.cbuf[-n:] = hop
+            sel, cs, sn = self.chroma
+            w = np.abs(np.fft.rfft(self.cbuf * self.cwin))[sel] ** 2
+            a = 1 - math.exp(-dt / 0.25)  # chord colour (0.25 s average: chords, not single notes)
+            self.hx += ((w @ cs) / (w.sum() + 1e-12) - self.hx) * a
+            self.hy += ((w @ sn) / (w.sum() + 1e-12) - self.hy) * a
+            # a song stays in one key, so raw chroma hue stayed in one colour family (heard as "just a gradient").
+            # Key = 20 s chroma average; each chord is placed relative to it, spread x3: I / IV / V chords sit
+            # 90 deg apart instead of 30, so every chord change is a clear colour change
+            ak = 1 - math.exp(-dt / 20)
+            self.kx += (self.hx - self.kx) * ak
+            self.ky += (self.hy - self.ky) * ak
+            key = math.atan2(self.ky, self.kx) / (2 * math.pi)
+            chord = (math.atan2(self.hy, self.hx) / (2 * math.pi) - key + 0.5) % 1 - 0.5
+            tgt = (key + min(0.5, max(-0.5, 3 * chord))) % 1
+            # pop: a hit (kick, or strong snare/clap) flashes full and snaps to the chord colour;
+            # between hits the colour holds (drifts over 1.5 s) and brightness breathes with the bands
+            # every song pops on ITS strongest moments (kicks, piano attacks, vocal syllables, guitar hits):
+            # threshold rises 15 % per pop and sinks over 3.5 s otherwise -> settles near 2 pops/s,
+            # cava-autosens style; floor 3x average plus beat-tracker pops catch buried drums
+            r = strength / max(self.flux_avg, 0.05)  # floor: no pops from tiny wobbles in attack-free music
+            self.pthr = max(3.0, self.pthr * math.exp(-dt / 3.5))
+            if on and r > self.pthr and now - self.vhit > 0.15 and self._flash_ok(now):
+                self.pulse = 1.0
+                self.pthr *= 1.15
+            if self.pulse > p0 + 0.2:  # hit or tracked beat
+                self.vhit = now
+            d = (tgt - self.vhue + 0.5) % 1 - 0.5
+            self.vhue = (self.vhue + d * (1 - math.exp(-dt / (0.03 if now - self.vhit < 0.1 else 1.5)))) % 1
+            self.hue = self.vhue
+            base = 0.1 * on + 0.7 * g + (0.1 + 0.2 * i) * self.spark
+            v = min(1.0, max(base, (0.6 + 0.4 * i) * self.pulse))
+            self.level = v
+            rgb = np.array(colorsys.hsv_to_rgb(self.hue, 1, v * v))  # v**2: perceived brightness, beats stand out
         elif style == "energy":
             cen = float((mag * self.freqs).sum() / (mag.sum() + 1e-9))
             target = np.clip(math.log2(max(cen, 100) / 100) / 6, 0, 1) * 0.75  # 100 Hz red .. 6.4 kHz blue

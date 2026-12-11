@@ -432,7 +432,7 @@ def main():
 
     resets = []
     combo(0, "Screen style", "screen_style", ["vibrant", "average"])
-    combo(1, "Music style", "music_style", ["auto", "spectrum", "energy"])
+    combo(1, "Music style", "music_style", ["visualizer", "auto", "spectrum", "energy"])
     smooth_s = slider(2, "Screen smoothing", "smooth_ms", 0, 500)
     sat_s = slider(3, "Saturation", "saturation", 1.0, 3.0)
     pf = ttk.Frame(tf)

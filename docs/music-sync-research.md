@@ -74,6 +74,11 @@ Why `sync.MusicSync` (style `auto`) and `app.Strip` work the way they do. Read b
 - **KeyboardVisualizer (OpenRGB):** single-colour mode = brightness from one low FFT bin (bass) times the chosen colour. Defaults: decay 80 %/update, avg 8, normalisation offset 0.04 / scale 0.5.
 - **SignalRGB:** exposes `engine.audio.level` (-100..0 dB) to scripts and notes frequency data needs normalising.
 
+### FOSS music visualizers (read 2026-12-12)
+- **projectM / MilkDrop** (`Audio/Loudness.cpp`): bass/mid/treb = summed spectrum slices divided by that band's own long average (~4 s; 0.992/frame at 30 fps), so 1.0 = usual level for that band. `_att` = fast follower (attack 0.2 / release 0.5 per 30 fps frame). Every band is on its own scale, so hats and vocals move the picture as much as the kick.
+- **cava** (`cavacore.c`): log-spaced bars, separate longer FFT for bass, f^0.85 EQ; autosens drops gain 2 %/frame on overshoot and raises it 0.1 %/frame otherwise; gravity fall-off holds the peak then falls quadratically (`peak*(1 - fall^2*2/noise_reduction)`, `fall += 0.028`/frame at 66 fps), plus an integral smoother.
+- **WLED sound-reactive** (`FX.cpp` Freqwave / Freqmatrix): hue = dominant FFT peak frequency mapped linearly (80 Hz .. upper limit), brightness = smoothed volume x sensitivity, saturation 240.
+
 ## 3. Design decisions in `MusicSync` `auto` (maps to the research)
 
 | Feature | Source idea |
@@ -91,6 +96,15 @@ Why `sync.MusicSync` (style `auto`) and `app.Strip` work the way they do. Read b
 | `palette` auto / party / warm / cool / neon | Hue / Nanoleaf palettes |
 | Max 3 flashes/s, v**2 gamma | safety guideline; Lawson gamma |
 | `offset_ms` (negative = predicted beats early, positive = delay line) | LedFx `delay_ms`; AV-sync research |
+
+`visualizer` style (default since 2026-12-12, user: "music sync is a music visualizer, it reacts to everything"):
+- hue = notes playing: power-weighted pitch class of 130 Hz-4 kHz bins from an own 8192-sample window (5.9 Hz bins; the 2048 window blurs semitones below ~400 Hz, test caught it), placed on the circle of fifths (fifth = neighbouring colour, tritone = opposite), 120 ms glide. Chroma instead of WLED's dominant peak: octave-invariant, so a chord keeps its colour whatever octave plays it.
+- brightness = 0.15 + 0.85 x MilkDrop band drive (bass/mid/treble each vs own 4 s average, weights 0.45/0.35/0.2) with cava gravity fall, + all-band onset spark (x intensity).
+- Pop (user 2026-12-12: "colors should pop and react"): first version (hue glide 0.12 s, no gamma) swung round the wheel several times a second at ~80 % brightness and looked like random flicker. Now: chord colour = 0.25 s chroma average; a hit (kick, strong snare/clap) or tracked beat flashes (max 3/s) and snaps the colour to the chord within ~30 ms; between hits colour holds (1.5 s drift) and brightness breathes (v**2). 45 s 160 BPM song: 2.5 pops/s, brightness p10/p50/p90 0.09/0.26/0.66.
+- Per-song pops (user: "every song is different, make it pop for every song"): pop when onset strength / its 1 s average (average floored at 0.05) exceeds an adaptive threshold: x1.15 per pop, sinks over 3.5 s, floor 3 (cava-autosens idea applied to events). Tracked beats also pop (catch buried drums). Pops/s after 5 s: drums 1.6, piano without drums 1.7, rock with buried kick 1.5 (beats), two real songs 2.2-2.5, attack-free pad 0.9. Floor 1.8 made the pad pop 2/s on beating/wobble; an absolute strength floor can't separate pad (p99 0.30) from buried-kick rock (p99 0.14).
+- Capture is already real time: WASAPI loopback, 512-sample hops (10.7 ms), 94 updates/s measured live, 0.2 ms analysis.
+- Chords relative to the key. A song stays in one key, so raw chroma hue stayed in one colour family: a second-by-second comparison of a live song against the LED output showed red/pink/magenta 69 % of the time, which felt like "just a gradient". Key = 20 s chroma average; each chord's angle from the key is multiplied by 3 (clipped to ±180°), so I / IV / V chords are 90° apart instead of 30°. On three recordings, time inside one 90° colour family fell from 53–69 % to 33–50 %, and colour changes larger than 60° rose from 18–30 to 29–43 per minute. Brightness already flashed on about every beat (3–4 visible flashes/s), so it was left unchanged.
+- Replay of a 45 s song vs `auto`: brightness correlation with loudness 0.33 -> 0.59, mids 0.08 -> 0.36, treble 0.06 -> 0.34; hue covers the wheel (auto sat on two reds). 0.17 ms/hop.
 
 Removed styles: `pulse` and `instruments` (old saved values fall back to `auto`). Kept: `spectrum` (Govee/Hue frequency mapping) and `energy`.
 

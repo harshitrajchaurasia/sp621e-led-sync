@@ -4,7 +4,7 @@
 
 export const DEFAULTS = {
   screen_style: "vibrant", // vibrant = dominant colour, average = plain mean
-  music_style: "auto", // auto | spectrum | energy
+  music_style: "visualizer", // visualizer | auto | spectrum | energy
   smooth_ms: 120, // screen smoothing time constant
   saturation: 3.0, // 1 = as on screen, higher = punchier (3 = max: tested best on a real strip)
   boost: 3.0, // screen brightness lift: 1 = follow screen, 3 = mids near full
@@ -336,7 +336,8 @@ const FIXED_PALETTES = {
 };
 
 // Audio hops -> colour. auto: beat-tracked pulse, colour steps on bars, palette from energy, white accents,
-// breakdown breathing, drop flash. spectrum: bass/mid/treble -> R/G/B. energy: loudness + spectral centroid.
+// breakdown breathing, drop flash. visualizer: notes (chroma on the circle of fifths) -> hue, loudness + every
+// onset -> brightness. spectrum: bass/mid/treble -> R/G/B. energy: loudness + spectral centroid.
 export class MusicSync {
   static SQUELCH = 10 ** (-55 / 20);
   static MAX_FLASHES = 3; // per second: photosensitivity guideline
@@ -359,6 +360,22 @@ export class MusicSync {
       edges.push(j && idx <= edges[j - 1] ? edges[j - 1] + 1 : idx);
     }
     this.edges = edges;
+    // visualizer: own 8192 window (5.9 Hz bins: a semitone apart from ~120 Hz up), 130 Hz..4 kHz bins' pitch class
+    // placed on the circle of fifths (related keys = near hues)
+    const CN = 8192;
+    this.cbuf = new Float64Array(CN); this.cre = new Float64Array(CN); this.cim = new Float64Array(CN); this.cfft = makeFFT(CN);
+    this.cwin = Float64Array.from({ length: CN }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (CN - 1)));
+    this.cbins = []; this.ccos = []; this.csin = [];
+    for (let i = 0; i <= CN / 2; i++) {
+      const fr = (i * sr) / CN;
+      if (fr <= 130 || fr >= 4000) continue;
+      const a = (2 * Math.PI * mod(Math.round(12 * Math.log2(fr / 440)) * 7, 12)) / 12;
+      this.cbins.push(i); this.ccos.push(Math.cos(a)); this.csin.push(Math.sin(a));
+    }
+    this.hx = this.hy = this.kx = this.ky = 0; this.fluxAvg = 1e-3; this.spark = 0; this.vhue = 0; this.vhit = -1;
+    this.pthr = 2; // pop threshold (onset strength / its 1 s average), adapts per song
+    this.blong = [1e-6, 1e-6, 1e-6]; this.batt = [0, 0, 0]; // per-band long average / fast follower (MilkDrop)
+    this.gpeak = 0; this.gfall = 0; // cava gravity fall-off
     this.prevLog = null;
     this.kick = new Onset(f, 40, 160, 0.2);
     this.accent = new Onset(f, 180, 16000, 0.12);
@@ -442,6 +459,7 @@ export class MusicSync {
     const bassHit = clamp((this.energy[0] - this.bassSlow) * 2.5, 0, 1);
     this.pulse *= Math.exp(-dt / Math.max(0.08, 0.3 * P));
     this.white *= Math.exp(-dt / (this.drops && this.white > 0.6 ? 0.25 : 0.1));
+    const p0 = this.pulse; // visualizer: pulse rising this hop = pop
     if (kick) {
       if (breakdown && this.lastKick > 0 && I >= 0.3 && this.flashOk(now)) { // kick back = drop
         this.drops++; this.white = 1; this.palI++;
@@ -476,6 +494,49 @@ export class MusicSync {
     if (c.music_style === "spectrum") {
       rgb = this.energy.map((x) => clamp(x ** 1.5 * (0.7 + 0.3 * this.pulse) * 1.2, 0, 1));
       this.level = Math.max(...rgb);
+    } else if (c.music_style === "visualizer") { // reacts to everything: notes/chords -> hue, loudness + every hit -> brightness
+      // MilkDrop: each band vs its own ~4 s average (1 = usual level), so vocals and hats count like the kick
+      if (on) this.blong = this.blong.map((l, j) => l + (e[j] - l) * (1 - Math.exp(-dt / 4)));
+      const rel = on ? e.map((x, j) => x / this.blong[j]) : [0, 0, 0];
+      this.batt = this.batt.map((b, j) => b + (rel[j] - b) * (1 - Math.exp(-dt / (rel[j] > b ? 0.02 : 0.05))));
+      const drive = [0.45, 0.35, 0.2].reduce((acc, w, j) => acc + w * clamp((this.batt[j] - 0.7) / 1.3, 0, 1), 0);
+      // cava gravity: hold the peak, then fall faster and faster (natural drop, no flicker)
+      this.gfall += 0.028 * dt * 66;
+      const gv = Math.max(drive, this.gpeak * (1 - this.gfall ** 2 * 2.6));
+      if (gv <= drive) { this.gpeak = drive; this.gfall = 0; }
+      this.fluxAvg += (strength - this.fluxAvg) * (1 - Math.exp(-dt));
+      const hit = clamp(strength / (3 * this.fluxAvg + 1e-6) - 0.3, 0, 1); // any band: kick, snare, hat, vocal onset
+      this.spark = Math.max(hit, this.spark * Math.exp(-dt / 0.08));
+      const CN = this.cbuf.length;
+      this.cbuf.copyWithin(0, n); this.cbuf.set(hop, CN - n);
+      for (let i = 0; i < CN; i++) { this.cre[i] = this.cbuf[i] * this.cwin[i]; this.cim[i] = 0; }
+      this.cfft(this.cre, this.cim);
+      let wx = 0, wy = 0, ws = 1e-12;
+      this.cbins.forEach((b, j) => { const w = this.cre[b] ** 2 + this.cim[b] ** 2; wx += w * this.ccos[j]; wy += w * this.csin[j]; ws += w; });
+      const g = 1 - Math.exp(-dt / 0.25); // chord colour (0.25 s average: chords, not single notes)
+      this.hx += (wx / ws - this.hx) * g; this.hy += (wy / ws - this.hy) * g;
+      // chords relative to the song key (20 s chroma average), spread x3: chord changes = clear colour changes
+      const ak = 1 - Math.exp(-dt / 20);
+      this.kx += (this.hx - this.kx) * ak; this.ky += (this.hy - this.ky) * ak;
+      const key = Math.atan2(this.ky, this.kx) / (2 * Math.PI);
+      const chord = mod(Math.atan2(this.hy, this.hx) / (2 * Math.PI) - key + 0.5, 1) - 0.5;
+      const tgt = mod(key + Math.min(0.5, Math.max(-0.5, 3 * chord)), 1);
+      // pop: a hit (kick, or strong snare/clap) flashes full and snaps to the chord colour;
+      // between hits the colour holds (drifts over 1.5 s) and brightness breathes with the bands
+      // every song pops on ITS strongest moments (kicks, piano attacks, vocal syllables, guitar hits):
+      // threshold rises 15 % per pop and sinks over 3.5 s otherwise -> settles near 2 pops/s,
+      // cava-autosens style; floor 3x average plus beat-tracker pops catch buried drums
+      const r = strength / Math.max(this.fluxAvg, 0.05); // floor: no pops from tiny wobbles in attack-free music
+      this.pthr = Math.max(3, this.pthr * Math.exp(-dt / 3.5));
+      if (on && r > this.pthr && now - this.vhit > 0.15 && this.flashOk(now)) { this.pulse = 1; this.pthr *= 1.15; }
+      if (this.pulse > p0 + 0.2) this.vhit = now; // hit or tracked beat
+      const dh = mod(tgt - this.vhue + 0.5, 1) - 0.5;
+      this.vhue = mod(this.vhue + dh * (1 - Math.exp(-dt / (now - this.vhit < 0.1 ? 0.03 : 1.5))), 1);
+      this.hue = this.vhue;
+      const base = 0.1 * on + 0.7 * gv + (0.1 + 0.2 * I) * this.spark;
+      const v = Math.min(1, Math.max(base, (0.6 + 0.4 * I) * this.pulse));
+      this.level = v;
+      rgb = hsvToRgb(this.hue, 1, v * v); // v**2: perceived brightness, beats stand out
     } else if (c.music_style === "energy") {
       let num = 0, den = 1e-9;
       for (let i = 0; i < nb; i++) { num += mag[i] * this.freqs[i]; den += mag[i]; }
