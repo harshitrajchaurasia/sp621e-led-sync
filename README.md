@@ -6,7 +6,9 @@ Built for the **Beaming Lights "SmartSync / AuraSync RGBIC Monitor Backlight"**,
 
 > Unofficial project. Not affiliated with, endorsed by or supported by Beaming Lights or the controller maker. All trademarks belong to their owners.
 
-**Try it in your browser: https://harshitrajchaurasia.github.io/sp621e-led-sync/**
+**Try it in your browser: https://led-sync.saakura.dev/**. No strip? The page has a preview that runs the same colour engine on sample screens or a picture of yours.
+
+![The preview: a night scene, the colour the strip would show, and the plain average for comparison](docs/preview.png)
 
 ## Features
 
@@ -19,6 +21,22 @@ Built for the **Beaming Lights "SmartSync / AuraSync RGBIC Monitor Backlight"**,
 - No account, no cloud, no telemetry.
 
 The SP621E sets the whole strip to one colour at a time (no per-LED control), so sync modes are single-colour. For per-LED zones see [ESP32 path](docs/music-sync-research.md#4-esp32-path-per-led-zones).
+
+## How screen sync picks a colour
+
+The SP621E shows one colour on the whole strip at a time, so everything comes down to picking the right one.
+
+```mermaid
+flowchart LR
+  S[Screen frame] --> A[Shrink to<br/>160 px wide]
+  A --> B[Cut near-black<br/>edge rows and columns]
+  B --> C[Weight edge pixels<br/>up to 4x the middle]
+  C --> D[4 colour groups,<br/>pick the big, bright,<br/>saturated one]
+  D --> E[Smooth, 120 ms<br/>by default]
+  E --> F["A0 69 04 R G B level<br/>over Bluetooth"]
+```
+
+An average blends colours into one that is not on screen: in the preview's night scene, pink neon on dark blue averages to purple (`#440C98`) while the dominant colour stays blue (`#010498`). Details and sources: [screen-sync-research.md](docs/screen-sync-research.md) and [music-sync-research.md](docs/music-sync-research.md).
 
 ## Web app or desktop app?
 
@@ -126,6 +144,10 @@ Write characteristic `0000ffe1-0000-1000-8000-00805f9b34fb` (service `ffe0`), no
 | Length | `A0 68 01 <1-150>` |
 | Colour | `A0 69 04 <R> <G> <B> <level>` |
 | Query state | `A0 70 00` (reply via notifications) |
+
+## Costs
+
+Free. No account, no server, no subscription: the web page and the desktop app talk to the strip directly.
 
 ## License
 
