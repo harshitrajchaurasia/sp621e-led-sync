@@ -86,6 +86,45 @@
     .row.wide { grid-template-columns: 1fr; }
   }
 
+  /* ---------- the story below the controls: same wall, same monitor ---------- */
+  .story section { padding: 44px 0 28px; }
+  .story h2 { font-size: clamp(1.5rem, 4.4vw, 2rem); font-stretch: 118%; font-weight: 800; letter-spacing: -.01em; line-height: 1.1; margin-bottom: 10px; }
+  .lede { color: var(--dim); max-width: 60ch; margin: 0 0 14px; }
+  .story code { font: 500 .92em ui-monospace, Menlo, Consolas, monospace; color: var(--ink); }
+  .preview { display: grid; place-items: center; padding: 40px 0 44px; }
+  .monitor.small { padding: 0; overflow: hidden; display: block; transition: box-shadow .25s linear; }
+  .monitor.small canvas { display: block; width: 100%; height: 100%; }
+  .pick { display: flex; flex-wrap: wrap; gap: 8px; }
+  .pick button[aria-pressed="true"] { background: var(--ink); color: var(--wall); border-color: var(--ink); font-weight: 700; }
+  .own { position: relative; padding: 8px 14px; border: 1px dashed var(--edge); border-radius: 6px; cursor: pointer; }
+  .own:hover { border-color: var(--dim); } .own:focus-within { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .own input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+  .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 18px 0 6px; }
+  .compare div { display: grid; grid-template-columns: 2.6rem 1fr; grid-template-rows: auto auto auto; column-gap: 12px; padding: 12px; background: var(--bezel); border: 1px solid var(--edge); border-radius: 8px; }
+  .compare .sw { grid-row: 1 / 4; width: 2.6rem; height: 2.6rem; border-radius: 50%; align-self: center; box-shadow: 0 0 18px 2px rgba(0,0,0,.4); transition: background .25s linear; }
+  .compare small { color: var(--dim); } .compare code { color: var(--dim); font-size: .85rem; }
+  .chain { list-style: none; margin: 18px 0 18px; padding: 0; counter-reset: c; }
+  .chain li { position: relative; padding: 12px 0 12px 46px; border-top: 1px solid var(--edge); counter-increment: c; }
+  .chain li::before { content: counter(c); position: absolute; left: 0; top: 12px; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; background: var(--bezel); border: 1px solid var(--edge); font-weight: 700; font-size: .9rem; }
+  .chain li:last-child::before { background: var(--led); color: var(--wall); border-color: transparent; }
+  .chain b, .cards b { display: block; font-stretch: 112%; } .chain span, .cards span { color: var(--dim); }
+  .cards { list-style: none; margin: 16px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 12px; }
+  .cards li { padding: 16px; background: var(--bezel); border: 1px solid var(--edge); border-radius: 8px; }
+  .proto { width: 100%; border-collapse: collapse; margin: 8px 0 18px; }
+  .proto th, .proto td { padding: 9px 0; border-top: 1px solid var(--edge); text-align: left; vertical-align: top; }
+  .proto th { width: 7.5rem; font-weight: 600; } .proto small { display: block; color: var(--dim); }
+  .maker { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; padding: 14px; background: var(--bezel); border: 1px solid var(--edge); border-radius: 8px; }
+  .maker code { flex: 1 1 14rem; font-size: 1.05rem; letter-spacing: .04em; }
+  .end { text-align: center; } .end p { color: var(--dim); max-width: 46ch; margin: 0 auto 20px; }
+  .cta { display: inline-block; padding: 10px 20px; border-radius: 6px; background: var(--ink); color: var(--wall); font-weight: 700; text-decoration: none; }
+  .cta:hover { box-shadow: 0 0 24px 4px color-mix(in srgb, var(--led) 70%, transparent); }
+  /* parts rise into place once, only with JS and never with reduced motion */
+  .js .story .chain li, .js .story .cards li { opacity: 0; transform: translateY(14px); transition: opacity .45s, transform .5s cubic-bezier(.2,.9,.3,1); }
+  .js .story .in .chain li, .js .story .in .cards li { opacity: 1; transform: none; }
+  .js .story .in li:nth-child(2) { transition-delay: .08s; } .js .story .in li:nth-child(3) { transition-delay: .16s; } .js .story .in li:nth-child(4) { transition-delay: .24s; } .js .story .in li:nth-child(5) { transition-delay: .32s; } .js .story .in li:nth-child(6) { transition-delay: .4s; }
+  @media (prefers-reduced-motion: reduce) { .js .story li { opacity: 1 !important; transform: none !important; transition: none !important; } .monitor.small, .compare .sw { transition: none; } }
+  @media (max-width: 520px) { .compare { grid-template-columns: 1fr; } }
+
 /* link back to the portfolio, top of the page */
 .back{display:inline-flex;flex-wrap:wrap;gap:.4rem 1.25rem;margin:0 0 .8rem;font-size:.85rem;justify-self:start;align-self:start}
 .back a{display:inline-flex;align-items:center;gap:.42em;color:inherit;opacity:.72;text-decoration:none}
@@ -168,11 +207,76 @@
     <p><button id="reset">Reset tuning</button></p>
   </section>
 
+
+  <div class="story">
+  <section class="try" id="try" aria-labelledby="try-h">
+    <h2 id="try-h">No strip? See what it would do</h2>
+    <p class="lede">This preview runs the same colour engine as Screen sync, on a picture instead of your screen. The glow is the one colour the strip would show.</p>
+    <div class="preview">
+      <div class="monitor small" id="pv-mon"><canvas id="pv" width="640" height="360" aria-label="Sample screen"></canvas></div>
+    </div>
+    <div class="pick" role="group" aria-label="Sample screens">
+      <button type="button" data-scene="film" aria-pressed="true">Film with black bars</button>
+      <button type="button" data-scene="game" aria-pressed="false">Game with a HUD</button>
+      <button type="button" data-scene="city" aria-pressed="false">City at night</button>
+      <label class="own">Your own picture<input type="file" id="pv-file" accept="image/*"></label>
+    </div>
+    <div class="compare">
+      <div><i class="sw" id="sw-v"></i><b>Dominant colour</b><small>what the strip uses</small><code id="hex-v"></code></div>
+      <div><i class="sw" id="sw-a"></i><b>Plain average</b><small>for comparison</small><code id="hex-a"></code></div>
+    </div>
+    <p class="hint">Your picture stays in this tab.</p>
+  </section>
+
+  <section class="how" id="how" aria-labelledby="how-h">
+    <h2 id="how-h">From your screen to the strip</h2>
+    <p class="lede">The SP621E shows one colour on the whole strip at a time, so everything comes down to picking the right one. A new colour goes out every 16 ms.</p>
+    <ol class="chain">
+      <li><b>Shrink the frame</b><span>The screen is read at 160 pixels wide. Plenty for a colour, light on the processor.</span></li>
+      <li><b>Drop black bars</b><span>Near-black rows and columns at the edges are cut, so a film in letterbox does not turn the room dark.</span></li>
+      <li><b>Favour the edges</b><span>The strip sits behind the screen&rsquo;s edges, so edge pixels count up to four times more than the middle.</span></li>
+      <li><b>Find the dominant colour</b><span>Pixels are sorted into 4 colour groups. A big, bright, saturated group wins over a small HUD or a muddy mix.</span></li>
+      <li><b>Smooth it</b><span>A 120 ms glide, so the light follows cuts without flicker. Movie, Game and Relax change how quickly.</span></li>
+      <li><b>Send 7 bytes</b><span>One Bluetooth write, no pairing: <code id="bytes">A0 69 04 &hellip;</code> for the colour above.</span></li>
+    </ol>
+    <p class="lede">Music sync works on the same strip: it tracks the beat of whatever your computer plays, pulses on beats, changes colour on bars and flashes on drops. Light timing moves the lights earlier or later for Bluetooth speakers that lag.</p>
+  </section>
+
+  <section class="why" id="why" aria-labelledby="why-h">
+    <h2 id="why-h">Why I built it</h2>
+    <ul class="cards">
+      <li><b>One colour, chosen well</b><span>An average blends colours into one that is not on screen. In the city at night above, pink neon and dark blue average to purple; the dominant colour stays blue.</span></li>
+      <li><b>Nothing to sign up for</b><span>No account, no cloud, no telemetry. The page talks to the strip straight from your browser.</span></li>
+      <li><b>Every computer</b><span>A web page for Chrome and Edge, and a desktop app for Windows, macOS and Linux with a tray icon and start at login.</span></li>
+    </ul>
+  </section>
+
+  <section class="yours" id="yours" aria-labelledby="yours-h">
+    <h2 id="yours-h">Write your own controller</h2>
+    <p class="lede">The protocol is small enough to fit here. Write to characteristic <code>ffe1</code> of service <code>ffe0</code>, no pairing, no checksum. Each command is <code>A0 &lt;command&gt; &lt;length&gt; &lt;data&gt;</code>.</p>
+    <table class="proto">
+      <tr><th scope="row">Power</th><td><code>A0 62 01 00/01</code></td></tr>
+      <tr><th scope="row">Effect</th><td><code>A0 63 01 &lt;id&gt;</code> <small>01 to 8E: the 142 effects. BE: solid colour</small></td></tr>
+      <tr><th scope="row">Brightness</th><td><code>A0 66 01 &lt;0-255&gt;</code></td></tr>
+      <tr><th scope="row">Speed</th><td><code>A0 67 01 &lt;1-10&gt;</code></td></tr>
+      <tr><th scope="row">Length</th><td><code>A0 68 01 &lt;1-150&gt;</code></td></tr>
+      <tr><th scope="row">Colour</th><td><code>A0 69 04 R G B &lt;level&gt;</code></td></tr>
+    </table>
+    <div class="maker"><label for="mk">Pick a colour</label><input type="color" id="mk" value="#ff7a1a"><code id="mk-out"></code><button type="button" id="mk-copy">Copy</button></div>
+  </section>
+
+  <section class="end" id="contact" aria-labelledby="end-h">
+    <h2 id="end-h">Rather have it built for you?</h2>
+    <p>I build software that talks to hardware: Bluetooth gadgets, sensors and small boards, with an app people enjoy using.</p>
+    <a class="cta" href="https://harshit.saakura.dev">See my work</a>
+  </section>
+  </div>
   <footer>
     <p>Want it always on, with a tray icon and start at login? Get the <a href="https://github.com/harshitrajchaurasia/sp621e-led-sync/releases/latest">desktop app</a> for Windows, macOS and Linux.</p>
     <p>Free and open source (<a href="https://github.com/harshitrajchaurasia/sp621e-led-sync">source</a>, MIT). Everything runs in your browser; nothing is uploaded. Unofficial: not affiliated with Beaming Lights.</p>
   </footer>
 </main>
 <script type="module" src="app.js"></script>
+<script type="module" src="preview.js"></script>
 </body>
 </html>

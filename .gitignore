@@ -17,3 +17,4 @@
 !docs/*.html
 !docs/*.js
 !docs/*.mjs
+!docs/preview.png
