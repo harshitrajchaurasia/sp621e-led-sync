@@ -130,7 +130,15 @@
 .back a{display:inline-flex;align-items:center;gap:.42em;color:inherit;opacity:.72;text-decoration:none}
 .back a:hover,.back a:focus-visible{opacity:1;text-decoration:underline}
 .back svg{width:1.05em;height:1.05em;flex:none}
-</style>
+
+  /* the project's icon in front of the title: drops in once, tilts on hover */
+  .appicon { display: inline-block; width: .9em; height: .9em; margin-right: .26em; vertical-align: -.12em; border-radius: 22%;
+    box-shadow: 0 0 0 1px rgb(255 255 255 / .3), 0 10px 22px -10px rgb(0 0 0 / .55);
+    animation: appicon-in .7s cubic-bezier(.3, 1.5, .5, 1) both; transition: transform .25s cubic-bezier(.3, 1.6, .5, 1); }
+  h1:hover .appicon { transform: rotate(-6deg) scale(1.06); }
+  @keyframes appicon-in { from { opacity: 0; transform: translateY(-.25em) rotate(-12deg) scale(.8); } }
+  @media (prefers-reduced-motion: reduce) { .appicon { animation: none; transition: none; } }
+  </style>
 </head>
 <body>
 <main>
@@ -138,7 +146,7 @@
   <div class="stage" aria-hidden="true">
     <div class="monitor">
       <div>
-        <h1>SP621E LED Sync</h1>
+        <h1><svg class="appicon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#1d2024"/><circle cx="16" cy="50" r="3.2" fill="#ff5a5f"/><circle cx="16" cy="42" r="3.2" fill="#ff5a5f"/><circle cx="24" cy="50" r="3.2" fill="#f2b84b"/><circle cx="24" cy="42" r="3.2" fill="#f2b84b"/><circle cx="24" cy="34" r="3.2" fill="#f2b84b"/><circle cx="24" cy="26" r="3.2" fill="#f2b84b"/><circle cx="32" cy="50" r="3.2" fill="#4ade80"/><circle cx="32" cy="42" r="3.2" fill="#4ade80"/><circle cx="32" cy="34" r="3.2" fill="#4ade80"/><circle cx="32" cy="26" r="3.2" fill="#4ade80"/><circle cx="32" cy="18" r="3.2" fill="#4ade80"/><circle cx="40" cy="50" r="3.2" fill="#38bdf8"/><circle cx="40" cy="42" r="3.2" fill="#38bdf8"/><circle cx="40" cy="34" r="3.2" fill="#38bdf8"/><circle cx="48" cy="50" r="3.2" fill="#a78bfa"/><circle cx="48" cy="42" r="3.2" fill="#a78bfa"/></svg>SP621E LED Sync</h1>
         <p>Your strip follows your screen and your music, straight from this page.</p>
       </div>
     </div>
